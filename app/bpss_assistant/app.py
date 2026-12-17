@@ -247,6 +247,8 @@ class AssistantApp(Gtk.Application):
         """On the listener's thread: when it hears its name, the browser's music pauses at once."""
         if state == "command" and self._paused is None:
             self._paused = music.pause_if_playing()
+            if self.ears is not None:
+                self.ears.music_was_on = bool(self._paused)
             if self._paused:
                 hearing.log("paused", self._paused, "while listening")
         idle(self._state, state)

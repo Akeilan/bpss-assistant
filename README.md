@@ -10,8 +10,11 @@ A voice assistant for the Basic Productivity Software Suite. Give it a name, the
   “on the 1st of each month…”, or New schedule in the window.
 - **Alarms**: “wake me up at 6:30”. Say “stop” or “snooze” while it rings, no name needed.
 - **Songs**: “play Blue Train by John Coltrane” plays the top match on YouTube Music in the
-  assistant's own music frame; “pause”, “next”, “previous” and “play” control it. Music pauses
-  while it listens to you.
+  assistant's own music frame, and the reply names the song and its artist, so a wrong match is
+  heard at once. “Shuffle Zach Bryan”, “play some Pearl Jam” or “play music by …” shuffles an
+  artist's songs. “Pause”, “next”, “previous” and “play” control it. When you say its name over
+  music, the music pauses, and it listens once the page confirms it has stopped and the chime
+  sounds, so the song's lyrics never get into your request.
 - **Weather** for the town set in Settings: the temperature and the rain for the day you ask about
   (“will it rain tomorrow?”, “what's the weather on Saturday?”), or for one hour (“will it rain at
   9 pm?”).
@@ -55,9 +58,11 @@ Set `BPSS_ASSISTANT_DEBUG=1` to log what it hears and says on the console.
     cd app && python3 ../tests/test_namecheck.py      # names wake it; squeals, barks, noise don't
     cd app && python3 ../tests/test_roundtrip.py      # spoken request → timer → alert → "stop"
     cd app && python3 ../tests/test_speech_locale.py  # the voice under a decimal-comma locale
+    python3 tests/test_music_tail.py                  # the song before the pause stays out of a request
     tests/ui_shots.sh OUTDIR                          # screenshots on the test display :7
     DISPLAY=:7 python3 tests/ui_card.py OUTDIR        # the card, the tray menu, the music frame
     DISPLAY=:7 python3 tests/ui_tray_settings.py      # Settings from the tray menu, clicked
+    DISPLAY=:7 python3 tests/ui_music_names.py        # artists named, artist shuffle, leave-page, pause (online)
 
 ## Packages
 

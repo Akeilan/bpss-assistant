@@ -18,6 +18,7 @@ from . import MODELS
 
 RATE = 16000
 CHUNK = 1600                    # 0.1 s
+SETTLE = 0.3                    # s after the music is confirmed paused, for the speakers' own delay (a margin, not measured)
 FRAME = 480                     # 30 ms, for the loudness check
 DEBUG = bool(os.environ.get("BPSS_ASSISTANT_DEBUG"))
 
@@ -216,6 +217,26 @@ class Ears(threading.Thread):
             buf += got
         return buf
 
+    def _drain(self, settle):
+        """Throw away the audio waiting in the pipe, then settle more seconds of it. Bytes dropped."""
+        n = 0
+        if self.proc is not None and self.proc.stdout is not None:
+            fd = self.proc.stdout.fileno()
+            os.set_blocking(fd, False)
+            try:
+                while True:
+                    got = os.read(fd, 65536)        # the mic pipe is unbuffered: read it directly
+                    if not got:
+                        break
+                    n += len(got)
+            except BlockingIOError:
+                pass
+            finally:
+                os.set_blocking(fd, True)
+        for _ in range(int(round(settle * RATE / CHUNK))):
+            n += len(self._read())
+        return n
+
     def _set(self, state):
         if state != self.state:
             log("state", self.state, "->", state)
@@ -381,8 +402,18 @@ class Ears(threading.Thread):
         return n * FRAME / RATE
 
     def _command(self, said):
-        """The request: what came after the name, then listen on until a pause."""
+        """The request: what came after the name, then listen on until a pause.
+
+        When music was playing, hearing the name pauses it and waits until the page confirms it has
+        stopped (on_state, before this goes on). Everything recorded until then is the song, so it is
+        left out (or Whisper writes down the lyrics), along with a moment for the speakers to fall
+        quiet; then the chime says go on, and the request is what follows."""
+        self.music_was_on = False
         self._set("command")
+        if self.music_was_on:
+            dropped = len(said) + self._drain(SETTLE)
+            log("music paused: %.2fs of it left out" % (dropped / 2 / RATE))
+            said = b""
         heard_more = self._voiced(said) >= 0.35
         log("name heard; %.2fs of audio after it, %.2fs voiced, floor %.0f" % (len(said) / 2 / RATE, self._voiced(said), self.floor))
         if not heard_more:

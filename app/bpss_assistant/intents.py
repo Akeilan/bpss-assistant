@@ -3,7 +3,7 @@ Pure: the request as Whisper wrote it in, the time now; nothing is set or said h
 
 Kinds: timer, timer_cancel, timer_left, remind (at a time), remind_every (at intervals), schedule
 (repeating on days, or monthly), reminder_cancel, list, play, music (pause / resume / next /
-previous), stop, snooze, time, date, weather, spell, math, units, money, unknown."""
+previous), shuffle (an artist), stop, snooze, time, date, weather, spell, math, units, money, unknown."""
 import re
 
 from . import calc
@@ -25,6 +25,23 @@ def _strip(t, span):
 
 
 def parse(text, now, name=""):
+    """What was asked. When the whole of it means nothing but one of its sentences does ("Thanks,
+    Jeeves. Stop." heard as "Thanks for boys. Stop."), the last sentence that means something wins."""
+    r = _parse(text, now, name)
+    if r["kind"] == "unknown":
+        parts = [p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p.strip()]
+        for part in reversed(parts if len(parts) > 1 else []):
+            q = _parse(part, now, name)
+            if q["kind"] != "unknown":
+                q["heard"] = text
+                return q
+        if re.fullmatch(r"\W*(?:(?:ok(?:ay)?|great|cool|lovely|perfect|nice)\W+)?(?:thanks|thank you|cheers)\b.*", text.strip(), re.I) \
+                and len(text.split()) <= 5:
+            return {"kind": "thanks", "heard": text}
+    return r
+
+
+def _parse(text, now, name=""):
     t = W.normalise(text)
     for n in (name or "").lower().split("|"):
         n = n.strip()
@@ -308,11 +325,26 @@ def _remind_every(t, now):
     return {"kind": "remind_every", "text": _what(_remove_times(rest)), "every": every, "until": until, "start": start}
 
 
+SHUFFLE = [r"^shuffle\s+(?:some\s+|the\s+)?(?:songs?|music|tracks|stuff)?\s*(?:by|from)?\s*(.+)$",
+           r"^(?:play|put on)\s+(?:me\s+)?(?:some\s+)?(?:songs?|music|tracks|stuff)\s+(?:by|from)\s+(.+)$",
+           r"^(?:play|put on)\s+(?:me\s+)?(?:a few|some)\s+(?!music$|songs?$|tunes$)(.+)$",
+           r"^(?:play|put on)\s+(?:me\s+)?(.+?)\s+on shuffle$"]
+
+
 def _play(t, now):
-    m = re.match(r"(?:play|played|plays|put on|start playing|queue up|listen to|i want to (?:hear|listen to))\s+(?:me\s+)?(?:the song\s+|some\s+|a song called\s+|the album\s+)?(.+)$", t)
+    for pat in SHUFFLE:
+        m = re.match(pat, t)
+        if m:
+            who = re.sub(r"^(?:the\s+)?(?:band|artist|group|singer)\s+", "", m.group(1)).strip()
+            who = re.sub(r"\s+(?:songs|music)$", "", who)
+            if who and who not in ("music", "songs", "it", "something", "anything"):
+                return {"kind": "shuffle", "artist": who}
+    m = re.match(r"(?:play|played|plays|put on|start playing|queue up|listen to|i want to (?:hear|listen to))\s+(?:me\s+)?(?:the song\s+|a song called\s+|the album\s+)?(.+)$", t)
     if not m:
         return None
     q = re.sub(r"\s+(?:on|from|in) (?:youtube music|youtube|you tube music|you tube)$", "", m.group(1)).strip()
+    if q in ("music", "some music", "songs", "some songs", "something", "some tunes", "tunes", "the music"):
+        return {"kind": "music", "action": "resume"}
     return {"kind": "play", "query": q} if q else None
 
 

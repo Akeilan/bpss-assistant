@@ -23,13 +23,30 @@ STATUS_JS = """(() => {
   const bar = document.querySelector('ytmusic-player-bar');
   const t = bar && bar.querySelector('.title');
   const by = bar && bar.querySelector('.byline');
+  // the 'Up next' list names the song that's on, even while an advert plays before it
+  const q = document.querySelector('ytmusic-player-queue-item[selected]');
+  const qs = (sel) => ((q && q.querySelector(sel) || {}).textContent || '').trim();
+  const queue = [...document.querySelectorAll('ytmusic-player-queue-item')].slice(0, 6)
+    .map(i => ((i.querySelector('.byline') || {}).textContent || '').split('•')[0].trim());
   return JSON.stringify({
+    song: qs('.song-title'), by: qs('.byline').split('•')[0].trim(), queue: queue,
     title: (md && md.title) || (t && t.textContent.trim()) || '',
     artist: (md && md.artist) || (by && by.textContent.split('•')[0].trim()) || '',
     playing: !!(v && !v.paused && !v.ended),
     ad: !!document.querySelector('.ad-showing, .ad-interrupting'),
+    vid: new URLSearchParams(location.search).get('v') || '',
+    list: new URLSearchParams(location.search).get('list') || '',
     has: !!v, time: v ? v.currentTime : 0,
   });
+})()"""
+
+# an artist page's Shuffle button (by its label; else the header's first filled button, which is it)
+SHUFFLE_JS = """(() => {
+  const all = [...document.querySelectorAll('button')];
+  let b = all.find(x => /^(shuffle|willekeurig)/i.test(x.getAttribute('aria-label') || ''));
+  if (!b) b = all.find(x => x.className.includes('Filled'));
+  if (b) { b.click(); return 'pressed'; }
+  return 'none';
 })()"""
 
 # the player bar's own buttons, so YouTube Music's queue and its 'up next' stay right
@@ -91,6 +108,7 @@ class Player:
         if os.environ.get("BPSS_ASSISTANT_SILENT_WEB"):
             self.view.set_is_muted(True)          # tests: nothing through the speakers
         self.view.connect("load-changed", self._loaded)
+        self.view.connect("script-dialog", self._dialog)
         self.view.connect("permission-request", lambda v, req: (req.deny(), True)[1])
         self.view.connect("create", self._new_window)         # links that open windows open here instead
         self.win = Gtk.Window(title="%s · Music" % APP_NAME)
@@ -137,6 +155,27 @@ class Player:
             self.win.iconify()          # it plays without covering what you're doing; the card shows it
         return True
 
+    def shuffle_artist(self, channel):
+        """The artist's page, then its own Shuffle button pressed, as you would (YouTube Music ignores
+        a bare link to the shuffle list). Pressed again each second until the page has it, for 20 s."""
+        self._ensure()
+        self.want_play = 0
+        self.view.load_uri("https://music.youtube.com/channel/" + channel)
+        if not self.win.get_visible():
+            self.win.show_all()
+            self.win.iconify()
+        deadline = GLib.get_monotonic_time() + 20 * 1000000
+
+        def press():
+            if self.view is None or GLib.get_monotonic_time() > deadline:
+                return False
+            if "/watch" in (self.view.get_uri() or ""):
+                return False                    # it's playing the shuffle
+            self._js(SHUFFLE_JS)
+            return True
+        GLib.timeout_add(1000, press)
+        return True
+
     def search(self, query):
         self._ensure()
         self.view.load_uri("https://music.youtube.com/search?q=" + GLib.uri_escape_string(query, None, True))
@@ -149,6 +188,15 @@ class Player:
             self.win.present()
         if event == WebKit2.LoadEvent.FINISHED:
             GLib.timeout_add(6000, self._start)        # a backup: the page normally starts itself
+
+    def _dialog(self, view, dialog):
+        """YouTube Music asks to confirm leaving a page while music plays; here, a new song or a
+        shuffle is always meant to replace the old one, so that question is answered yes. Every
+        other page dialog is left to WebKit."""
+        if dialog.get_dialog_type() == WebKit2.ScriptDialogType.BEFORE_UNLOAD_CONFIRM:
+            dialog.confirm_set_confirmed(True)
+            return True
+        return False
 
     def _start(self):
         """YouTube Music waits for a click before it plays a song opened from a link: press play,

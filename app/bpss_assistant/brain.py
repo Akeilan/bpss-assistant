@@ -112,6 +112,10 @@ class Brain:
             return self._list(it["what"], now), False
         if k == "play":
             return music.play(it["query"]), False
+        if k == "thanks":
+            return "You're welcome.", False
+        if k == "shuffle":
+            return music.shuffle(it["artist"], it.get("heard")), False
         if k == "music":
             ok = music.control(it["action"])
             return ("" if ok else "Nothing's playing that I can control."), False

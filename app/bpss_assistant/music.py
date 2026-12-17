@@ -6,6 +6,8 @@ opens music.youtube.com/watch?v=<id>. If yt-dlp is missing or YouTube has change
 shows the search instead. PLAYER is set by the app; these functions may be called from any thread."""
 import shutil
 import subprocess
+import threading
+import time
 import urllib.parse
 
 from . import player as P
@@ -32,17 +34,80 @@ def find(query, timeout=20):
     return (vid, title) if len(vid) == 11 else None
 
 
+def find_artist(query, timeout=20):
+    """The YouTube Music artist id (UC…) for a name, or None."""
+    exe = shutil.which("yt-dlp")
+    if not exe:
+        return None
+    url = SEARCH % urllib.parse.quote_plus(query) + "#artists"
+    try:
+        r = subprocess.run([exe, "--flat-playlist", "--playlist-items", "1", "--no-warnings", "--ignore-config",
+                            "--print", "%(id)s", url], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    line = (r.stdout or "").strip().splitlines()
+    cid = line[0].strip() if line else ""
+    return cid if r.returncode == 0 and cid.startswith("UC") and len(cid) == 24 else None
+
+
+def _short(title):
+    """'Redemption Song (Remastered)' -> 'Redemption Song'; a closing '?' or '!' stays, and the reply
+    adds no full stop after it."""
+    return (title or "").split(" (")[0].strip()
+
+
+def _say(text):
+    text = text.strip()
+    return text if text[-1:] in ".?!" else text + "."
+
+
+def _wait_for(test, secs=8.0):
+    """The frame's status once test(status) holds (it's polled every 1.5 s), or None after secs."""
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < secs:
+        st = P.call(PLAYER.now) or {}
+        if test(st):
+            return st
+        time.sleep(0.4)
+    return None
+
+
 def play(query):
-    """Play the song; returns what to say."""
+    """Play the song; returns what to say: 'Playing <title> by <artist>.' once the frame says what it
+    is playing (so a wrong match is heard at once), or just the title if it doesn't say in time."""
     if PLAYER is None:
         return "The music frame isn't available."
     hit = find(query)
     if hit:
         vid, title = hit
         P.call(PLAYER.play_id, vid)
-        return "Playing %s." % title.split(" (")[0]
+        st = _wait_for(lambda s: s.get("vid") == vid and s.get("by"))
+        if st:
+            return _say("Playing %s by %s" % (_short(st.get("song") or title), st["by"]))
+        return _say("Playing %s" % _short(title))
     P.call(PLAYER.search, query)
     return "I couldn't pick the song for you, so here's YouTube Music's search for %s." % query
+
+
+def shuffle(artist, heard=None):
+    """The artist's own shuffle on YouTube Music (their page's Shuffle button), in the music frame;
+    returns what to say, with the first song."""
+    if PLAYER is None:
+        return "The music frame isn't available."
+    name = artist
+    if heard:                                   # the name as Whisper wrote it, capitals and all
+        import re
+        m = re.search(r"\b%s\b" % r"\W+".join(map(re.escape, artist.split())), heard, re.I)
+        if m:
+            name = m.group(0)
+    cid = find_artist(artist)
+    if not cid:
+        return "I couldn't find %s on YouTube Music." % name
+    P.call(PLAYER.shuffle_artist, cid)
+    st = _wait_for(lambda s: s.get("list", "").startswith("RD") and s.get("song") and s.get("by"), 20.0)
+    if st:
+        return _say("Shuffling %s. First up, %s by %s" % (name, _short(st["song"]), st["by"]))
+    return "Shuffling %s." % name
 
 
 def control(action):
@@ -50,11 +115,29 @@ def control(action):
     return bool(PLAYER is not None and P.call(PLAYER.control, action))
 
 
-def pause_if_playing():
-    """Pause the music while the assistant listens. True when it paused it."""
-    if PLAYER is not None and P.call(PLAYER.playing):
-        return bool(P.call(PLAYER.control, "pause"))
-    return False
+def _video_paused(timeout=1.0):
+    """Asks the page itself whether its player has stopped: True, False, or None (no answer)."""
+    box, ev = [None], threading.Event()
+    P.call(PLAYER._js, "(() => { const v = document.querySelector('video'); return v ? String(v.paused) : 'none'; })()",
+           lambda out: (box.__setitem__(0, out), ev.set()))
+    if not ev.wait(timeout):
+        return None
+    return box[0] in ("true", "none")
+
+
+def pause_if_playing(confirm=2.0):
+    """Pause the music while the assistant listens, and wait (up to confirm seconds) until the page
+    says it has really stopped. True when the music was playing."""
+    if PLAYER is None or not P.call(PLAYER.playing):
+        return False
+    P.call(PLAYER.control, "pause")
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < confirm:
+        if _video_paused():
+            return True
+        P.call(PLAYER.control, "pause")
+        time.sleep(0.1)
+    return True
 
 
 def resume(_paused=True):
