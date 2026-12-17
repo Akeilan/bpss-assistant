@@ -202,10 +202,10 @@ check(r == "I think I can. It's 7 pm, OK?", "ordinary sentences untouched", r)
 
 # sums, units, money (a fixed rate: the real one changes daily)
 from bpss_assistant import calc  # noqa: E402
-for q, want in (("What is 16 minus 8?", "That comes to 8."), ("What's 7 times 6?", "That comes to 42."),
-                ("12 divided by 5", "That comes to 2.4."), ("What is 15% of 80?", "That comes to 12."),
-                ("square root of 81", "That comes to 9."), ("2 to the power of 10", "That comes to 1,024."),
-                ("What's 10 divided by 0?", "You can't divide by zero."), ("100 / 7", "That comes to 14.29."),
+for q, want in (("What is 16 minus 8?", "16 minus 8 is 8."), ("What's 7 times 6?", "7 times 6 is 42."),
+                ("12 divided by 5", "12 divided by 5 is 2.4."), ("What is 15% of 80?", "15 percent of 80 is 12."),
+                ("square root of 81", "The square root of 81 is 9."), ("2 to the power of 10", "2 to the power of 10 is 1,024."),
+                ("What's 10 divided by 0?", "10 divided by 0: you can't divide by zero."), ("100 / 7", "100 divided by 7 is 14.29."),
                 ("Convert 4 cups to milliliters.", "4 cups is about 946 millilitres."),
                 ("What is 350 degrees Fahrenheit in Celsius?", "350 degrees Fahrenheit is 177 degrees Celsius."),
                 ("How many teaspoons are in a tablespoon?", "1 tablespoon is 3 teaspoons."),

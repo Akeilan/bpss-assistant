@@ -18,8 +18,11 @@ A voice assistant for the Basic Productivity Software Suite. Give it a name, the
 - **Weather** for the town set in Settings: the temperature and the rain for the day you ask about
   (“will it rain tomorrow?”, “what's the weather on Saturday?”), or for one hour (“will it rain at
   9 pm?”).
-- **Spelling**: “how do you spell necessary?” — it shows the word and reads it letter by letter.
-- **Sums**: “what's 16 minus 8?”, “15 percent of 80”, “the square root of 81”.
+- **Spelling**: “how do you spell necessary?” — it shows the word and reads it letter by letter,
+  at half the pace the voice would run the letters together. An American voice (Norman, for the
+  British voices) reads the letters, as one run; A, E, L and O are given their sounds directly.
+- **Sums**: “what's 16 minus 8?”, “15 percent of 80”, “the square root of 81”. The answer repeats
+  the sum as it was heard (“16 minus 8 is 8.”), so a misheard figure shows at once.
 - **Conversions**: cooking measures, weights, distances and temperatures (“convert 4 cups to
   millilitres”, “350 Fahrenheit in Celsius”), and money at the European Central Bank's daily rate
   (“convert 30 euros to US dollars”).
@@ -59,6 +62,7 @@ Set `BPSS_ASSISTANT_DEBUG=1` to log what it hears and says on the console.
     cd app && python3 ../tests/test_roundtrip.py      # spoken request → timer → alert → "stop"
     cd app && python3 ../tests/test_speech_locale.py  # the voice under a decimal-comma locale
     python3 tests/test_music_tail.py                  # the song before the pause stays out of a request
+    cd app && python3 ../tests/test_spelling_pace.py  # spelled letters take about twice as long
     tests/ui_shots.sh OUTDIR                          # screenshots on the test display :7
     DISPLAY=:7 python3 tests/ui_card.py OUTDIR        # the card, the tray menu, the music frame
     DISPLAY=:7 python3 tests/ui_tray_settings.py      # Settings from the tray menu, clicked

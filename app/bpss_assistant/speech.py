@@ -28,6 +28,42 @@ LETTERS = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (
     "cue", "ar", "ess", "tee", "you", "vee", "double you", "ex", "why", "zee")))
 
 
+SPELLED = re.compile(r"\s*\b([A-Z](?:, (?:space, )?[A-Z]\b){2,})")
+
+
+def _trimmed(a, rate, end_only=False, floor=0.03, keep=0.03):
+    """The samples without the silence around the sound (or only after it), keep seconds kept."""
+    import numpy as np
+    if not len(a):
+        return a
+    loud = np.nonzero(np.abs(a.astype(np.int32)) > floor * 32767)[0]
+    if not len(loud):
+        return a[:0]
+    k = int(keep * rate)
+    start = 0 if end_only else max(0, loud[0] - k)
+    return a[start:min(len(a), loud[-1] + k)]
+
+
+def _voiced_start(a, after):
+    """Where the sound in a starts again at or after index after."""
+    import numpy as np
+    loud = np.nonzero(np.abs(a[after:].astype(np.int32)) > 0.03 * 32767)[0]
+    return after + int(loud[0]) if len(loud) else after
+
+
+def _voiced_end(a):
+    """Where the sound in a ends (the index after its last loud sample)."""
+    import numpy as np
+    loud = np.nonzero(np.abs(a.astype(np.int32)) > 0.03 * 32767)[0]
+    return int(loud[-1]) + 1 if len(loud) else 0
+
+
+# letters an American voice says better from sounds given directly (by ear, the user's choice):
+# A as "eiy" (plain "eɪ" comes out a clipped blip), L as "eyll" ("ɛɪl"), O as "owe" (gliding out: "oʊu"),
+# E as "sea" without the s (a soft catch before it: "ʔiː")
+LETTER_SOUNDS = {"eigh": "ˈeɪi", "el": "ˈɛɪl", "oh": "ˈoʊu", "ee": "ʔˈiː"}
+
+
 def spoken_letters(text):
     """'S, E, R, E, N' (a word spelled out: three or more single capitals in a row) -> the letters'
     names, each its own short sentence ('ess. ee. ar.'), so the voice says each letter clearly instead
@@ -38,7 +74,7 @@ def spoken_letters(text):
     def names(m):
         parts = [p.strip() for p in m.group(1).split(",")]
         return ". " + ". ".join(LETTERS.get(p, p) for p in parts)
-    return re.sub(r"\s*\b([A-Z](?:, (?:space, )?[A-Z]\b){2,})", names, text)
+    return SPELLED.sub(names, text)
 
 
 def spoken_numbers(text):
@@ -103,6 +139,10 @@ def split_name(name):
     return base, (int(sid) if sid.isdigit() else None)
 
 
+LETTER_VOICE = "en_US-norman-medium"       # says spelled letters for the British voices
+_LETTER_VOICES = {}
+
+
 class Voice:
     def __init__(self, name):
         self.name = name
@@ -120,6 +160,10 @@ class Voice:
             self.rate = int(self.cfg["audio"]["sample_rate"])
             self.ids = self.cfg["phoneme_id_map"]
             self.espeak_voice = self.cfg.get("espeak", {}).get("voice", "en-us")
+            if self.espeak_voice == "en" and name.startswith("en_US"):
+                # Norman's file says plain "en", which espeak-ng reads as British English: no "r" at
+                # the end of R, car, star. An American voice gets American sounds.
+                self.espeak_voice = "en-us"
             inf = self.cfg.get("inference", {})
             self.scales = [inf.get("noise_scale", 0.667), inf.get("length_scale", 1.0), inf.get("noise_w", 0.8)]
             self.speakers = int(self.cfg.get("num_speakers") or 1)
@@ -136,6 +180,8 @@ class Voice:
                                capture_output=True, text=True, timeout=20)
             ph = " ".join(r.stdout.split())
             ph = re.sub(r"\([^)]+\)", "", ph)       # language-switch flags
+            if words.strip() in LETTER_SOUNDS and self.espeak_voice == "en-us":
+                ph = LETTER_SOUNDS[words.strip()]       # a letter alone, said as the user hears it best
             out.append(ph + (punct[:1] if punct else "") + " ")
         return list(unicodedata.normalize("NFD", "".join(out).strip()))
 
@@ -147,7 +193,59 @@ class Voice:
         return ids + list(self.ids["$"])
 
     def synth(self, text, length_scale=None):
-        """16-bit mono samples (bytes) and the sample rate."""
+        """16-bit mono samples (bytes) and the sample rate. A word spelled out ('S, E, R, E, N')
+        is said at half pace: see _spelled."""
+        m = SPELLED.search(text)
+        if m:
+            return self._spelled(text, m, length_scale)
+        return self._synth(text, length_scale)
+
+    def letter_voice(self):
+        """Who reads the letters of a spelled word: the LETTER_VOICE (American letter names, which the
+        user prefers) unless this voice is American English itself, or that voice isn't installed or
+        has another sample rate (the letters go into this voice's sentence as they are)."""
+        if self.name.startswith("en_US"):
+            return self
+        v = _LETTER_VOICES.get(LETTER_VOICE)
+        if v is None:
+            try:
+                v = Voice(LETTER_VOICE)
+            except Exception:       # noqa: BLE001
+                v = False
+            _LETTER_VOICES[LETTER_VOICE] = v
+        return v if v and v.session is not None and v.rate == self.rate else self
+
+    def _spelled(self, text, m, length_scale=None):
+        """A spelled word at half the old pace: the sentence up to the letters in this voice, then
+        the letters read as one run by letter_voice (a run, never letters one by one: some voices,
+        Norman among them, make up words when given a single letter), slowed so the letters take
+        twice the time this voice used to take saying them."""
+        import numpy as np
+        before, after = text[:m.start()].rstrip(), text[m.end():].strip(" .")
+        parts = [p.strip() for p in m.group(1).split(",")]
+        run_text = "".join(". " + LETTERS.get(p, p) for p in parts) + "."
+        # how long the letters took the old way (this voice, one go): the time to double
+        whole, rate = self._synth(text, length_scale)
+        lead, _ = self._synth(before + ".", length_scale) if before else (b"", rate)
+        lead = np.frombuffer(lead, np.int16)
+        lead_end = _voiced_end(lead)
+        target = 2 * (len(whole) // 2 - lead_end)
+        say = self.letter_voice()
+        base = (length_scale or say.scales[1])
+        run = np.frombuffer(say._synth(run_text, base)[0], np.int16)
+        run = run[_voiced_start(run, 0):_voiced_end(run)]
+        pause = int(0.3 * rate)
+        if len(run):
+            f = max(0.8, min(3.0, (target - pause) / len(run)))
+            run = np.frombuffer(say._synth(run_text, base * f)[0], np.int16)
+            run = run[_voiced_start(run, 0):_voiced_end(run) + int(0.05 * rate)]
+        out = [lead[:lead_end + int(0.08 * rate)]] if before else []
+        out += [np.zeros(pause, np.int16), run]
+        if after:
+            out.append(np.frombuffer(self._synth(after + ".", length_scale)[0], np.int16))
+        return np.concatenate(out).astype(np.int16).tobytes(), rate
+
+    def _synth(self, text, length_scale=None):
         import numpy as np
         ids = self.to_ids(self.phonemes(text))
         scales = list(self.scales)

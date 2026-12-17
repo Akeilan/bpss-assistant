@@ -427,16 +427,57 @@ def parse(text):
     return None
 
 
+OP_WORDS = {"+": "plus", "-": "minus", "*": "times", "/": "divided by", "^": "to the power of"}
+
+
+def _heard_number(tok):
+    """A number as it was heard: '1007' -> '1,007', '2.5' stays; never rounded."""
+    if re.fullmatch(r"\d+", tok):
+        return "{:,}".format(int(tok))
+    return tok
+
+
+def say_sum(toks):
+    """The sum back in words, as it was heard: ['16', '*', '1007'] -> '16 times 1,007';
+    '( 15 / 100 ) * 80' -> '15 percent of 80'; 'sqrt 144' -> 'the square root of 144';
+    'x ^ 2' -> 'x squared'. Brackets are said as 'open bracket' and 'close bracket'."""
+    out, i, n = [], 0, len(toks)
+    while i < n:
+        t = toks[i]
+        if t == "(" and i + 5 < n and toks[i + 2:i + 6] == ["/", "100", ")", "*"]:
+            out += [_heard_number(toks[i + 1]), "percent of"]
+            i += 6
+            continue
+        if t == "^" and i + 1 < n and toks[i + 1] in ("2", "3") and (i + 2 >= n or toks[i + 2] != "^"):
+            out.append("squared" if toks[i + 1] == "2" else "cubed")
+            i += 2
+            continue
+        if t == "sqrt":
+            out.append("the square root of")
+        elif t == "(":
+            out.append("open bracket")
+        elif t == ")":
+            out.append("close bracket")
+        elif t in OP_WORDS:
+            out.append(OP_WORDS[t])
+        else:
+            out.append(_heard_number(t))
+        i += 1
+    return " ".join(out)
+
+
 def math_answer(it):
     try:
         v = evaluate(it["tokens"])
     except ZeroDivisionError:
-        return "You can't divide by zero."
+        return "%s: you can't divide by zero." % (lambda x: x[0].upper() + x[1:])(say_sum(it["tokens"]))
     except (OverflowError, RecursionError):
         return "That number is too big for me."
     except ValueError:
         return "Sorry, I couldn't work that sum out."
-    return "That comes to %s." % say_number(v, None if abs(v) >= 1 or v == 0 else 6)
+    said = say_sum(it["tokens"])
+    said = said[0].upper() + said[1:]
+    return "%s is %s." % (said, say_number(v, None if abs(v) >= 1 or v == 0 else 6))
 
 
 def answer(it, now):
