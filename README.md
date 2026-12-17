@@ -1,0 +1,67 @@
+# BPSS Assistant
+
+A voice assistant for the Basic Productivity Software Suite. Give it a name, then talk to it:
+
+- **Timers**: “Solara, set a timer for 10 minutes called pasta”, “how long is left on the pasta
+  timer?”, “cancel the 5 minute timer”. Several can run at once.
+- **Reminders**: “remind me at 7 pm to take the bins out”, “remind me in 20 minutes to check the
+  oven”, “remind me every 45 minutes to drink water until 5 pm”, “cancel my 5 pm reminder”.
+- **Schedules**: “every Tuesday at 7 pm remind me to put the bins out”, “on weekdays at 8 am…”,
+  “on the 1st of each month…”, or New schedule in the window.
+- **Alarms**: “wake me up at 6:30”. Say “stop” or “snooze” while it rings, no name needed.
+- **Songs**: “play Blue Train by John Coltrane” plays the top match on YouTube Music in the
+  assistant's own music frame; “pause”, “next”, “previous” and “play” control it. Music pauses
+  while it listens to you.
+- **Weather** for the town set in Settings: the temperature and the rain for the day you ask about
+  (“will it rain tomorrow?”, “what's the weather on Saturday?”), or for one hour (“will it rain at
+  9 pm?”).
+- **Spelling**: “how do you spell necessary?” — it shows the word and reads it letter by letter.
+- **Sums**: “what's 16 minus 8?”, “15 percent of 80”, “the square root of 81”.
+- **Conversions**: cooking measures, weights, distances and temperatures (“convert 4 cups to
+  millilitres”, “350 Fahrenheit in Celsius”), and money at the European Central Bank's daily rate
+  (“convert 30 euros to US dollars”).
+- “What time is it?”, “what's the date?”, “what are my reminders?”
+
+It listens only for its own name, so two people's assistants with different names can sit side
+by side without answering each other. You can teach it how your name sounds if it's a word it
+doesn't know. Before it wakes, Whisper checks that the name was really said, so a child squealing
+or a dog barking doesn't wake it. Timers and reminders survive restarts; ones missed while the
+computer was off are announced when it's back.
+
+A card in the top-left corner of the main screen shows what it's doing, the timers, the next
+reminders, the song and the last answer. Its tray icon (and a right-click on the card) opens the
+menu: show or hide the card, the music frame, mute, a new schedule, the window, Settings.
+
+Voices: Linda and Norman (American English), Northern, Arthur and Albert (British English).
+
+Everything you say is understood on this computer: Vosk listens for the name, Whisper base.en
+understands the request, and a Piper voice answers. Audio stays in memory for a few seconds and is
+never written down or sent anywhere. Only song searches, the weather for your town and exchange
+rates go online.
+
+## Running from the source
+
+    third_party/   # not in git: the Python libraries (venv) and models, see build-deb.sh
+    cd app && python3 -m bpss_assistant              # the window
+    cd app && python3 -m bpss_assistant --background # listening only, as at login
+
+Set `BPSS_ASSISTANT_DEBUG=1` to log what it hears and says on the console.
+
+## Tests
+
+    python3 tests/test_intents.py     # phrasings → requests
+    python3 tests/test_brain.py       # replies, the clock, intervals, schedules, weather, sums
+    cd app && python3 ../tests/test_hearing.py        # the listener, fed the assistant's own voice
+    cd app && python3 ../tests/test_namecheck.py      # names wake it; squeals, barks, noise don't
+    cd app && python3 ../tests/test_roundtrip.py      # spoken request → timer → alert → "stop"
+    cd app && python3 ../tests/test_speech_locale.py  # the voice under a decimal-comma locale
+    tests/ui_shots.sh OUTDIR                          # screenshots on the test display :7
+    DISPLAY=:7 python3 tests/ui_card.py OUTDIR        # the card, the tray menu, the music frame
+    DISPLAY=:7 python3 tests/ui_tray_settings.py      # Settings from the tray menu, clicked
+
+## Packages
+
+`./build-deb.sh OUTDIR` builds `bpss-assistant`; `./build-deb.sh OUTDIR data` also builds the
+packages it runs on: the libraries, the listening model and first voice, Whisper in two halves (no
+file of the package source may pass 100 MB), and one package for each extra voice. Ubuntu 24.04
+(Python 3.12), amd64. See NOTICE for the models' and voices' licences.

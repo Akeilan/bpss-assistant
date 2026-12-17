@@ -1,0 +1,4 @@
+#!/bin/sh
+# BPSS Assistant: timers, reminders, schedules and songs by voice
+export PYTHONPATH="/usr/lib/bpss-assistant${PYTHONPATH:+:$PYTHONPATH}"
+exec "${BPSS_PYTHON:-/usr/bin/python3}" -m bpss_assistant "$@"

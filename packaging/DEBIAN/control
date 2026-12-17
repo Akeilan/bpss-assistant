@@ -1,0 +1,16 @@
+Package: bpss-assistant
+Version: 0.1.0
+Section: utils
+Priority: optional
+Architecture: all
+Installed-Size: 1000
+Depends: python3 (>= 3.12), python3 (<< 3.13), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-xapp-1.0 | gir1.2-ayatanaappindicator3-0.1, gstreamer1.0-plugins-good, gstreamer1.0-libav, espeak-ng, pulseaudio-utils | pipewire-bin, fonts-dejavu-core, bpss-assistant-runtime (>= 1.0.0), bpss-assistant-speech (>= 1.0.0), bpss-assistant-whisper-1 (>= 1.0.0), bpss-assistant-whisper-2 (>= 1.0.0)
+Recommends: yt-dlp, bpss-assistant-voice-norman (>= 1.0.0), bpss-assistant-voice-aru (>= 1.0.0), bpss-assistant-voice-northern-english-male (>= 1.0.0)
+Maintainer: BPSS contributors
+Description: voice assistant for timers, reminders, schedules and songs
+ Give it a name and talk to it: set several named timers, ask how long is
+ left, set one-off and repeating reminders, program schedules (daily, chosen
+ weekdays, monthly), and play a song on YouTube Music in your web browser.
+ It listens only for its own name, so two people's assistants with different
+ names can sit side by side. Speech is understood on this computer (Vosk and
+ Whisper) and answered with a Piper voice; audio is never recorded or kept.

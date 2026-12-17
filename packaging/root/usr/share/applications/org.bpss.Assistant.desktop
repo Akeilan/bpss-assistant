@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=BPSS Assistant
+GenericName=Voice Assistant
+Comment=Timers, reminders, schedules and songs by voice. Part of the Basic Productivity Software Suite
+Exec=bpss-assistant
+Icon=bpss-assistant
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=voice;assistant;timer;reminder;alarm;schedule;music;speech;
+StartupWMClass=org.bpss.Assistant

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fd1c5"/><stop offset="0.55" stop-color="#0f8a8a"/><stop offset="1" stop-color="#0a5a5c"/>
+    </linearGradient>
+    <linearGradient id="gl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.82" cy="0.18" r="0.5">
+      <stop offset="0" stop-color="#f6d77a" stop-opacity="0.7"/><stop offset="1" stop-color="#f6d77a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#sun)"/>
+  <path d="M16 64a48 48 0 0 1 48-48h128a48 48 0 0 1 48 48v28c-60 18-164 18-224 0z" fill="url(#gl)"/>
+  <g fill="#ffffff">
+    <rect x="106" y="56" width="44" height="88" rx="22"/>
+    <path d="M84 120h12a32 32 0 0 0 64 0h12a44 44 0 0 1-38 43.6V186h24v12h-60v-12h24v-22.4A44 44 0 0 1 84 120z"/>
+  </g>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-width="9">
+    <path d="M190 88a44 44 0 0 1 0 60" stroke-opacity="0.9"/>
+    <path d="M208 70a70 70 0 0 1 0 96" stroke-opacity="0.55"/>
+    <path d="M66 88a44 44 0 0 0 0 60" stroke-opacity="0.9"/>
+    <path d="M48 70a70 70 0 0 0 0 96" stroke-opacity="0.55"/>
+  </g>
+</svg>

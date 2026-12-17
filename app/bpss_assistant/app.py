@@ -1,0 +1,377 @@
+"""The Assistant application: one process that listens (a thread), keeps the clock (every second),
+speaks (worker threads) and shows the window and the bubble. `bpss-assistant --background` starts
+it without a window, as login does; starting it again shows the window."""
+import os
+import time
+import sys
+import threading
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+from . import APP_ID, APP_NAME, appearance, brain, hearing, music, speech, store, theme  # noqa: E402
+
+AUTOSTART = """[Desktop Entry]
+Type=Application
+Name=BPSS Assistant
+Comment=Listens for its name: timers, reminders and songs
+Exec=bpss-assistant --background
+Icon=bpss-assistant
+X-GNOME-Autostart-enabled=true
+NoDisplay=false
+"""
+
+
+def idle(fn, *a):
+    GLib.idle_add(lambda: (fn(*a), False)[1])
+
+
+class AssistantApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        GLib.set_application_name(APP_NAME)
+        self.started = False
+        self.window = None
+        self.bubble = None
+        self.ears = None
+        self.ears_state = "loading"
+        self.level_listeners = {}
+        self._paused = None
+        self._level_n = 0
+        self.css = None
+
+    # ---- start
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.settings = store.Settings()
+        self.items = store.Items()
+        self.speaker = speech.Speaker(self.settings)
+        self.brain = brain.Brain(self.settings, self.items, self.speaker, on_alert=lambda a, on: idle(self._alert, a, on))
+        self.items.listeners.append(lambda: idle(self._items_changed))
+        self._theme()
+        appearance.on_change(lambda dark: self._theme())
+
+    def do_command_line(self, cl):
+        args = cl.get_arguments()[1:]
+        first = not self.started
+        if first:
+            self.started = True
+            self.hold()                         # keeps running with no window open
+            self.speaker.warm()
+            self.ears = hearing.Ears(self.settings, on_state=self._on_state,
+                                     on_request=self._request, on_stopword=lambda w: idle(self._stopword, w),
+                                     on_level=self._level)
+            self.ears.start()
+            GLib.timeout_add(1000, self._tick)
+            self.bubble = __import__("bpss_assistant.window", fromlist=["Bubble"]).Bubble(self)
+            from .player import Player
+            self.player = Player(on_change=self._refresh_card)
+            music.PLAYER = self.player
+            from .card import Card
+            self.card = Card(self)
+            if self.settings.get("card", True):
+                self.card.show_all()
+            from .tray import Tray
+            self.tray = Tray(self.tray_menu, self.toggle_card)
+            hearing.log("tray:", self.tray.kind)
+        if not self.settings.get("name"):
+            self.present_window()
+        elif "--background" not in args:
+            if not first or self.tray.kind is None or not self.settings.get("card", True):
+                self.present_window()       # started from the menu: the full window
+        return 0
+
+    def _tick(self):
+        try:
+            self.brain.tick()
+        except Exception:       # noqa: BLE001 — the clock never stops
+            import traceback
+            traceback.print_exc()
+        return True
+
+    def _theme(self):
+        pick = self.settings.get("theme") or "auto"
+        dark = appearance.is_dark() if pick == "auto" else pick == "dark"
+        from gi.repository import Gdk
+        screen = Gdk.Screen.get_default()
+        if screen is None:
+            return
+        if self.css is None:
+            self.css = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_screen(screen, self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 10)
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", dark)
+        self.css.load_from_data(theme.css(dark).encode())
+
+    # ---- windows
+    def present_window(self):
+        from .window import MainWindow
+        if self.window is None:
+            self.window = MainWindow(self)
+            self.window.show_all()
+            self.window.set_state(self.ears_state)
+        self.window.present()
+        if not self.settings.get("name"):
+            GLib.idle_add(lambda: (self.show_settings(first_run=True), False)[1])
+
+    def show_settings(self, first_run=False):
+        """One Settings window at a time, without blocking: the tray, the card and the main window all
+        open it, and a second click brings the open one to the front."""
+        from .setup import SettingsDialog
+        d = getattr(self, "_settings_dialog", None)
+        if d is not None:
+            d.present()
+            return
+        d = SettingsDialog(self, parent=self.window if self.window and self.window.get_visible() else None,
+                           first_run=first_run)
+        self._settings_dialog = d
+        d.connect("response", self._settings_done)
+        d.present()
+
+    def _settings_done(self, d, resp):
+        if resp == Gtk.ResponseType.OK:
+            d.apply()
+            self._autostart()
+            self._theme()
+            if self.ears:
+                self.ears.restart.set()
+        self._settings_dialog = None
+        d.destroy()
+        if self.window:
+            self.window.set_state(self.ears_state)
+        if getattr(self, "card", None) is not None:
+            self.card.set_visible(bool(self.settings.get("card", True)))
+            self._state(self.ears_state)
+
+    def _autostart(self):
+        path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart",
+                            "bpss-assistant.desktop")
+        if self.settings.get("autostart"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(AUTOSTART)
+        elif os.path.exists(path):
+            os.remove(path)
+
+    def mic_name(self):
+        """The microphone's own name (looked up once per choice: the card asks every second)."""
+        mic = self.settings.get("mic") or ""
+        if getattr(self, "_mic_name", (None, None))[0] == mic:
+            return self._mic_name[1]
+        self._mic_name = (mic, self._mic_lookup(mic))
+        return self._mic_name[1]
+
+    def _mic_lookup(self, mic):
+        if not mic:
+            return "Default microphone"
+        for name, desc in hearing.sources():
+            if name == mic:
+                return desc
+        return mic
+
+    def toggle_mute(self, source="?"):
+        self.settings.set("muted", not self.settings.get("muted"))
+        hearing.log("mute ->", self.settings.get("muted"), "from", source)
+        if self.ears:
+            self.ears.restart.set()
+        self._state(self.ears_state)
+
+    # ---- the card and the tray
+    def _refresh_card(self):
+        if getattr(self, "card", None) is not None:
+            self.card.queue_draw()
+
+    def toggle_card(self):
+        show = not self.card.get_visible()
+        self.settings.set("card", show)
+        if show:
+            self.card.show_all()
+            self.card.place()
+        else:
+            self.card.hide()
+        self.tray.refresh(muted=self.settings.get("muted"), card=show)
+
+    def card_action(self, action):
+        if action == "music-show":
+            self.player.show()
+        elif action == "playpause":
+            self.player.playpause()
+        elif action in ("next", "previous"):
+            self.player.control(action)
+
+    def tray_menu(self):
+        m = Gtk.Menu()
+
+        def item(label, fn, check=None):
+            if check is None:
+                mi = Gtk.MenuItem(label=label)
+            else:
+                mi = Gtk.CheckMenuItem(label=label)
+                mi.set_active(check)
+            # run it once the menu has closed and let go of the mouse: a dialog opened from inside
+            # the menu's own click lost its window, and the tray menu stayed stuck "open"
+            mi.connect("activate", lambda *_: GLib.timeout_add(120, lambda: (fn(), False)[1]))
+            m.append(mi)
+        name = (self.settings.get("name") or "").strip()
+        head = Gtk.MenuItem(label="%s · %s" % (APP_NAME, name) if name else APP_NAME)
+        head.set_sensitive(False)
+        m.append(head)
+        m.append(Gtk.SeparatorMenuItem())
+        item("Show the card", self.toggle_card, check=self.card.get_visible())
+        item("Music", self.player.show)
+        item("Mute", lambda: self.toggle_mute("tray"), check=bool(self.settings.get("muted")))
+        m.append(Gtk.SeparatorMenuItem())
+        item("New schedule…", self._new_schedule)
+        item("Open window…", self.present_window)
+        item("Settings…", self.show_settings)
+        m.append(Gtk.SeparatorMenuItem())
+        item("Quit (stops listening)", self.quit_all)
+        m.show_all()
+        return m
+
+    def _new_schedule(self):
+        self.present_window()
+        self.window.new_schedule()
+
+    def quit_all(self):
+        if getattr(self, "card", None) is not None:
+            self.card.hide()
+        if self.ears:
+            self.ears.stop()
+        self.brain.stop_alert()
+        self.release()
+        self.quit()
+
+    # ---- what the listener says (moved onto the main loop)
+    def _on_state(self, state):
+        """On the listener's thread: when it hears its name, the browser's music pauses at once."""
+        if state == "command" and self._paused is None:
+            self._paused = music.pause_if_playing()
+            if self._paused:
+                hearing.log("paused", self._paused, "while listening")
+        idle(self._state, state)
+
+    def _unpause(self):
+        """After the answer: the music goes on, unless the request was about the music."""
+        p, self._paused = self._paused, None
+        if p and getattr(self.brain, "last_kind", "") not in ("stop", "music", "play"):
+            music.resume(p)
+            hearing.log("resumed", p)
+
+    def _state(self, state):
+        if state != "prompt":
+            self.ears_state = state
+        if self.window:
+            self.window.set_state(state)
+        self._refresh_card()
+        if getattr(self, "tray", None) is not None and state != "prompt":
+            name = (self.settings.get("name") or "").strip()
+            muted = bool(self.settings.get("muted"))
+            self.tray.refresh("%s: %s" % (APP_NAME, "muted" if muted else ("listening for “%s”" % name) if name else "no name yet"),
+                              muted, self.card.get_visible())
+        if state == "command":
+            threading.Thread(target=self.speaker.chime, args=("wake",), daemon=True).start()
+            self.bubble.show_listening()
+        elif state == "thinking":
+            self.bubble.show_listening()
+
+    def _level(self, level):
+        for fn in list(self.level_listeners.values()):
+            idle(fn, level)
+
+    def add_level_listener(self, fn):
+        self._level_n += 1
+        self.level_listeners[self._level_n] = fn
+        return self._level_n
+
+    def remove_level_listener(self, n):
+        self.level_listeners.pop(n, None)
+
+    def _request(self, text, seconds):
+        """On the listener's thread: work out the answer and say it."""
+        if not text.strip():
+            self.brain.last_kind = ""
+            self._unpause()
+            idle(self.bubble.hide)
+            return
+        self._answer(text)
+        if not self.ears.listen_now:          # it asked something back: the music waits for the answer
+            self._unpause()
+
+    def request_typed(self, text):
+        threading.Thread(target=self._answer, args=(text, False), daemon=True).start()
+
+    def _answer(self, text, spoken=True):
+        try:
+            reply, follow = self.brain.handle(text)
+        except Exception as e:      # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            reply, follow = "Sorry, something went wrong: %s" % e, False
+        hearing.log("reply %r (asks back: %s)" % (reply, follow))
+        idle(self._show_answer, text, reply)
+        if reply:
+            self.ears.speaking = True
+            try:
+                self.speaker.ready()
+                self.speaker.say(reply)
+            except Exception:       # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+            finally:
+                # the player returns while the speaker still has the last half-second to play: wait it
+                # out, or the listener hears Jeeves's own last words (live: "…a chance of rain")
+                time.sleep(0.8)
+                self.ears.speaking = False
+        if follow and spoken:
+            self.ears.listen_now = True
+
+    def _show_answer(self, text, reply):
+        self.card.show_heard(text, reply)
+        if self.window:
+            self.window.show_heard(text, reply)
+        self.bubble.show_answer(text, reply)
+
+    def _stopword(self, word):
+        if "snooze" in word:
+            self.snooze()
+        else:
+            self.stop_alert()
+
+    # ---- alerts
+    def _alert(self, a, on):
+        if self.ears:
+            self.ears.alerting = on
+        if on:
+            self.bubble.show_alert(a.text)
+        else:
+            self.bubble.hide()
+
+    def stop_alert(self):
+        self.brain.stop_alert()
+
+    def snooze(self):
+        reply = self.brain.snooze()
+        if reply:
+            self.bubble.show_answer("", reply, 3)
+            threading.Thread(target=self.speaker.say, args=(reply,), daemon=True).start()
+
+    def _items_changed(self):
+        self._refresh_card()
+        if self.window:
+            self.window.refresh()
+
+    def say_with(self, text, voice=None, volume=None, speaker=None):
+        s = dict(self.settings)
+        if speaker is not None:
+            s["speaker"] = speaker
+        if voice is not None:
+            s["voice"] = voice
+        if volume is not None:
+            s["volume"] = volume
+        threading.Thread(target=speech.Speaker(s).say, args=(text,), daemon=True).start()
+
+
+def main(argv=None):
+    appearance.apply_initial()
+    return AssistantApp().run(argv if argv is not None else sys.argv)
