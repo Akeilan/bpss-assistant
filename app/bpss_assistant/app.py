@@ -364,6 +364,15 @@ class AssistantApp(Gtk.Application):
         if self.window:
             self.window.refresh()
 
+    def _deaf_while_played(self, seconds):
+        """The other Assistant says "Message from <this name>" aloud: if it's within earshot, this
+        one would wake to it. Its own name is ignored for as long as the message plays there."""
+        import time as _t
+        if self.ears is not None:
+            self.ears.deaf_until = _t.time() + seconds
+        from .hearing import log as _log
+        _log("own name ignored for %.1fs while the message plays" % seconds)
+
     def tell(self, rest):
         """'tell <name> <message>' (on the listener's thread): the message goes to that Assistant,
         in the speaker's own voice when it was said aloud. The request's audio is wiped 15 seconds
@@ -379,7 +388,8 @@ class AssistantApp(Gtk.Application):
                 __import__('traceback').print_exc()
         try:
             return relay.tell(rest, (self.settings.get("name") or "").strip(),
-                              (held.buf, RATE) if held is not None and len(held) else None, words)
+                              (held.buf, RATE) if held is not None and len(held) else None, words,
+                              on_sent=self._deaf_while_played)
         finally:
             if held is not None:
                 held.done()

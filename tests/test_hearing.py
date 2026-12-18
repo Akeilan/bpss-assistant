@@ -60,9 +60,17 @@ def main():
         ("Jarvis, play Blue Train by John Coltrane.", "jarvis", True),
         ("Solara, what time is it?", "jarvis", False),        # someone else's assistant name: no answer
         ("I put the pasta on for ten minutes.", "solara", False),
+        # another Assistant nearby playing a message this one sent: "Message from Jeeves." isn't a call
+        ("Message from Jeeves. Clean your room.", "jeeves", False, 30),
+        ("Jeeves, what time is it?", "jeeves", False, 30),            # the whole window, even its owner
+        # window over: the name goes on to Whisper's check again ("checked"); whether Whisper then
+        # takes this synthetic voice's "Jeeves" varies from run to run, so that isn't what's tested
+        ("Jeeves, what time is it?", "jeeves", "checked", -1),
     ]
     fails = 0
-    for text, name, should in cases:
+    for case in cases:
+        text, name, should = case[:3]
+        deaf = case[3] if len(case) > 3 else None
         got = []
         st = []
         pcm = silence(1.0) + say16(text) + silence(2.5)
@@ -73,15 +81,23 @@ def main():
             e._load()
             FileEars._models = (e.model, e.whisper)
         e.model, e.whisper = FileEars._models
+        if deaf is not None:
+            e.deaf_until = time.time() + deaf
+        checks = []
+        real = e._confirm
+        e._confirm = lambda pcm, names: checks.append(1) or real(pcm, names)
         t0 = time.time()
         try:
             e._open()
             e._listen()
         except EOFError:
             pass
-        ok = bool(got and got[0]) == should
+        if should == "checked":
+            ok = bool(checks)
+        else:
+            ok = bool(got and got[0]) == should and (deaf is None or deaf < 0 or not checks)
         fails += not ok
-        print("%s  name=%-7s %r\n      -> %r  (%.1fs, states %s)" % ("ok  " if ok else "FAIL", name, text, got, time.time() - t0, st))
+        print("%s  name=%-7s%s %r\n      -> %r  (%.1fs, states %s)" % ("ok  " if ok else "FAIL", name, " (deaf %+ds)" % deaf if deaf is not None else "", text, got, time.time() - t0, st))
     print("%d cases, %d failed" % (len(cases), fails))
     sys.exit(1 if fails else 0)
 

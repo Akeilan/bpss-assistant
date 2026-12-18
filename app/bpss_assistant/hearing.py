@@ -177,6 +177,7 @@ class Ears(threading.Thread):
         self.teach = None           # a list collecting free-form hearings while the name is taught
         self.listen_now = False     # take a request without the name (after it asked a question)
         self.last_audio = None      # the request being answered (held.Held): a message is cut from it
+        self.deaf_until = 0.0       # its own name is ignored until then (relay.py: a message it sent is playing)
 
     # ---- models
     def _load(self):
@@ -353,6 +354,13 @@ class Ears(threading.Thread):
             if not hit:
                 continue
             kind, end = hit
+            if kind == "name" and time.time() < self.deaf_until:
+                # a message it just sent is playing on another Assistant nearby, and that one says
+                # "Message from <this name>": not a call for this one
+                log("name ignored: a message it sent is playing elsewhere (%.1fs left)" % (self.deaf_until - time.time()))
+                rec, fed = self._recogniser(), 0
+                ring.clear()
+                continue
             if kind == "stop":
                 self.on_stopword(res.get("text", "stop"))
                 rec, fed = self._recogniser(), 0

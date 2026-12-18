@@ -66,18 +66,23 @@ R = 16000
 tone = lambda s: (np.sin(np.arange(int(s * R)) * 0.2) * 8000).astype(np.int16)    # noqa: E731
 pcm = np.concatenate([tone(1.0), np.zeros(int(0.3 * R), np.int16), tone(1.2)]).tobytes()
 words = [("Tell", 0.0, 0.3), ("LaCarsha,", 0.3, 0.95), ("dinner", 1.35, 1.7), ("is", 1.7, 1.9), ("ready.", 1.9, 2.3)]
-r = relay.tell("La Casa, dinner is ready.", "Jeeves", (pcm, R), words)
+quiet = []
+r = relay.tell("La Casa, dinner is ready.", "Jeeves", (pcm, R), words, on_sent=quiet.append)
 wav = got[-1][2]
 check("recording sent as WAV", r == "Sent to La Casa." and wav[:4] == b"RIFF", repr(r))
 secs = (len(wav) - 44) / 2 / R
 check("cut in the gap before the message", 1.2 <= secs <= 1.55, "%.2fs" % secs)
+want = relay.LEAD_SECONDS + secs + relay.MARGIN_SECONDS
+check("own name ignored while it plays there", len(quiet) == 1 and abs(quiet[0] - want) < 0.01,
+      "%s s (intro %.1f + message %.2f + margin %.1f)" % (quiet and round(quiet[0], 2), relay.LEAD_SECONDS, secs, relay.MARGIN_SECONDS))
 check("message start found though the name is misspelt", relay._message_start(words, "dinner is ready.") == (0.95, 1.35))
 
 r = relay.tell("La Casa", "Jeeves")
 check("no message: asks for it", r.startswith("What's the message for La Casa?"), repr(r))
 srv.shutdown()
 srv.server_close()
-r = relay.tell("La Casa, dinner is ready", "Jeeves")
+r = relay.tell("La Casa, dinner is ready", "Jeeves", on_sent=quiet.append)
+check("not sent: no window", len(quiet) == 1)
 check("met, gone: offline", r == "La Casa is offline.", repr(r))
 check("matches 'la kasa'", relay.match_name(["la", "kasa", "dinner"], ["La Casa"]) == (2, "La Casa"))
 check("doesn't match 'lagos'", relay.match_name(["lagos", "is"], ["La Casa"])[1] is None)

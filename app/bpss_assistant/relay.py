@@ -177,7 +177,21 @@ def send(host, port, sender, text, wav=None, timeout=15):
         return False
 
 
-def tell(rest, sender, recording=None, words=None):
+# how long the other Assistant takes to play a message, after it has taken it: it pauses Kodi,
+# chimes and says "Message from <sender>" before the message (seen on a Pi 4: the intro began 4 s
+# after sending), then a margin
+LEAD_SECONDS = 5.5
+MARGIN_SECONDS = 2.0
+WORDS_PER_SECOND = 2.5          # a typed message, read out by the other Assistant's voice
+
+
+def play_seconds(text, wav=None):
+    """About how long, from sending, the other Assistant will be playing this message."""
+    body = (len(wav) - 44) / 2 / 16000 if wav else len((text or "").split()) / WORDS_PER_SECOND
+    return LEAD_SECONDS + body + MARGIN_SECONDS
+
+
+def tell(rest, sender, recording=None, words=None, on_sent=None):
     """'tell <rest>': find the Assistant named at the start of rest and give it the message. rest is
     the text after 'tell'; recording is (pcm, rate) of the whole request, words Whisper's
     [(word, start, end)] for it (to cut the message out). Returns what to say."""
@@ -212,6 +226,7 @@ def tell(rest, sender, recording=None, words=None):
             part = cut_at(pcm, rate, *span)
             wav = Held(to_wav(part, rate), "the message to %s" % name)
             wipe_bytes(part)
+    secs = play_seconds(message, wav.buf if wav else None)
     log("relay: to %s at %s: %r (%s)" % (name, host, message, "recording %d bytes" % len(wav) if wav else "text"))
     try:
         ok = send(host, port, sender, message, wav.buf if wav else None)
@@ -219,6 +234,8 @@ def tell(rest, sender, recording=None, words=None):
         if wav is not None:
             wav.done()                  # sent (or not): wiped 15 s from now
     if ok:
+        if on_sent is not None:
+            on_sent(secs)
         return "Sent to %s." % name
     return "%s didn't take the message." % name
 
