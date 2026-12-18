@@ -28,6 +28,7 @@ class Brain:
         self.items = items
         self.speaker = speaker
         self.on_alert = on_alert or (lambda alert, on: None)
+        self.on_tell = None             # set by the app: passes "tell <name> <message>" on (relay.py)
         self.now = now or dt.datetime.now
         self.pending = None           # the question it asked: ('timer_length', label) and so on
         self.alert = None
@@ -112,6 +113,10 @@ class Brain:
             return self._list(it["what"], now), False
         if k == "play":
             return music.play(it["query"]), False
+        if k == "tell":
+            if self.on_tell is None:
+                return "I can't pass on messages from here.", False
+            return self.on_tell(it["rest"]), False
         if k == "thanks":
             return "You're welcome.", False
         if k == "shuffle":

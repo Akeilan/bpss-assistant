@@ -18,7 +18,7 @@ import threading
 import unicodedata
 import wave
 
-from . import MODELS
+from . import MODELS, store
 
 CLAUSE = re.compile(r"([^.,!?;:]+)([.,!?;:]*)")
 
@@ -131,6 +131,34 @@ def voices():
         return sorted(f[:-5] for f in os.listdir(d) if f.endswith(".onnx"))
     except OSError:
         return []
+
+
+VOICE_NAMES = {"en_US-ljspeech-medium": "Linda (American English, woman)",
+               "en_US-norman-medium": "Norman (American English, man)",
+               "en_GB-northern_english_male-medium": "Northern (British English, man)",
+               "en_GB-aru-medium:8": "Arthur (British English, man)",     # ARU reader 12, picked by ear
+               "en_GB-aru-medium:3": "Albert (British English, man)"}     # ARU reader 01, picked by ear
+
+
+def _many(model):
+    """Whether a Piper model holds many readers (they're offered one by one, by name)."""
+    try:
+        with open(os.path.join(MODELS, "piper", model + ".onnx.json"), encoding="utf-8") as f:
+            return int(json.load(f).get("num_speakers") or 1) > 1
+    except (OSError, ValueError):
+        return False
+
+
+def voice_choices():
+    """The voices to offer: named ones whose model is installed (a many-reader model offers only its
+    chosen readers), then any other single-voice model under its own name."""
+    have = set(voices())
+    listed = [v for v in VOICE_NAMES if split_name(v)[0] in have]
+    named_models = {split_name(v)[0] for v in VOICE_NAMES}
+    for v in sorted(have - named_models):
+        if not _many(v):
+            listed.append(v)
+    return listed
 
 
 def split_name(name):
@@ -270,6 +298,22 @@ def write_wav(path, pcm, rate):
         w.writeframes(pcm)
 
 
+def _scaled_copy(path, vol):
+    """A copy of a 16-bit WAV with its samples scaled by vol (for aplay, which has no volume of its
+    own), beside the others in the runtime folder; the same path when vol is 1."""
+    if abs(vol - 1.0) < 0.01:
+        return path
+    import numpy as np
+    with wave.open(path, "rb") as w:
+        params, frames = w.getparams(), w.readframes(w.getnframes())
+    a = np.frombuffer(frames, np.int16).astype(np.float32) * vol
+    out = os.path.join(_runtime(), "vol-%d.wav" % threading.get_ident())
+    with wave.open(out, "wb") as w:
+        w.setparams(params)
+        w.writeframes(np.clip(a, -32768, 32767).astype(np.int16).tobytes())
+    return out
+
+
 def tone(notes, rate=22050, volume=0.35):
     """A chime: (frequency, seconds) notes, each a soft bell (quick attack, long decay)."""
     out = bytearray()
@@ -317,13 +361,17 @@ class Speaker:
     def warm(self):
         threading.Thread(target=self._voice, daemon=True).start()
 
-    def _play_file(self, path):
-        vol = max(0.0, min(1.5, float(self.settings.get("volume", 0.9))))
+    def _play_file(self, path, vol=None):
+        if vol is None:
+            vol = max(0.0, min(1.5, float(self.settings.get("volume", store.DEFAULT_VOLUME))))
         out = self.settings.get("speaker") or ""
         if shutil.which("pw-play"):
             cmd = ["pw-play", "--volume", "%.2f" % vol] + (["--target", out] if out else []) + [path]
         elif shutil.which("paplay"):
             cmd = ["paplay", "--volume", str(int(65536 * vol))] + (["--device=" + out] if out else []) + [path]
+        elif shutil.which("aplay"):             # no sound server (a Kodi box): ALSA, the volume set in a copy
+            path = _scaled_copy(path, vol)
+            cmd = ["aplay", "-q", "-D", out or "default", path]
         else:
             return
         from .hearing import log
@@ -338,6 +386,69 @@ class Speaker:
                 proc.returncode, (": " + err.decode(errors="replace").strip()[:200]) if err else ""))
         finally:
             self.proc = None
+
+    def play_wav(self, data):
+        """Play a 16-bit WAV given as a buffer (a message from another Assistant), at the set volume.
+        The scaled copy is wiped once played; with ALSA it goes through aplay's input and never
+        touches the disk, elsewhere through a file in the runtime folder, removed after."""
+        import struct
+        import numpy as np
+        from .held import wipe_bytes
+        mv = memoryview(data)
+        if bytes(mv[:4]) != b"RIFF" or bytes(mv[8:12]) != b"WAVE":
+            return
+        pos, rate, ch, pcm = 12, 16000, 1, None
+        while pos + 8 <= len(mv):
+            cid, size = bytes(mv[pos:pos + 4]), struct.unpack("<I", mv[pos + 4:pos + 8])[0]
+            if cid == b"fmt ":
+                ch, rate = struct.unpack("<HI", mv[pos + 10:pos + 16])
+            elif cid == b"data":
+                pcm = mv[pos + 8:pos + 8 + size]
+                break
+            pos += 8 + size + (size & 1)
+        if pcm is None:
+            return
+        vol = max(0.0, min(1.5, float(self.settings.get("volume", store.DEFAULT_VOLUME))))
+        a = np.frombuffer(pcm, np.int16).astype(np.float32)
+        pcm.release()
+        mv.release()
+        a *= vol
+        np.clip(a, -32768, 32767, out=a)
+        out = bytearray(len(a) * 2)             # the scaled samples go straight into a wipeable buffer
+        o = np.frombuffer(out, np.int16)
+        o[:] = a
+        del o
+        a.fill(0)
+        head = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(out), b"WAVE", b"fmt ", 16, 1, ch, rate,
+                           rate * 2 * ch, 2 * ch, 16, b"data", len(out))
+        try:
+            if not (shutil.which("pw-play") or shutil.which("paplay")) and shutil.which("aplay"):
+                dev = self.settings.get("speaker") or "default"
+                with self.lock:
+                    if self.cancel.is_set():
+                        return
+                    self.proc = proc = subprocess.Popen(["aplay", "-q", "-D", dev, "-"], stdin=subprocess.PIPE,
+                                                        stderr=subprocess.DEVNULL, env=player_env())
+                try:
+                    proc.stdin.write(head)
+                    proc.stdin.write(out)
+                    proc.stdin.close()
+                    proc.wait()
+                except BrokenPipeError:
+                    pass
+                finally:
+                    self.proc = None
+                return
+            path = os.path.join(_runtime(), "message-%d.wav" % threading.get_ident())
+            with open(path, "wb") as f:
+                f.write(head)
+                f.write(out)
+            try:
+                self._play_file(path, vol=1.0)          # already scaled
+            finally:
+                os.remove(path)
+        finally:
+            wipe_bytes(out)
 
     def chime(self, which):
         if not self.settings.get("chime", True) and which in ("wake", "done"):

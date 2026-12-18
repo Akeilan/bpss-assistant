@@ -34,7 +34,10 @@ STOPWORDS = ["stop", "snooze", "okay stop", "stop it", "dismiss"]
 
 
 def sources():
-    """Microphones PipeWire knows: [(name, description)], monitors left out."""
+    """Microphones PipeWire knows: [(name, description)], monitors left out. Without PipeWire
+    (a Kodi box), the ALSA capture devices."""
+    if not shutil.which("pactl"):
+        return alsa_devices("arecord")
     try:
         out = subprocess.run(["pactl", "-f", "json", "list", "sources"], capture_output=True, text=True, timeout=5).stdout
         return [(s["name"], s.get("description") or s["name"]) for s in json.loads(out)
@@ -72,8 +75,29 @@ def load_whisper():
     return WhisperModel("whisper-base.en", device="cpu", compute_type="int8", cpu_threads=threads, files=files)
 
 
+def alsa_devices(tool):
+    """[(ALSA name, description)] from `aplay -L` / `arecord -L`: the sound cards' own devices
+    (plughw: converts rate and channels), and default."""
+    try:
+        out = subprocess.run([tool, "-L"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found, name = [], None
+    for line in out.splitlines():
+        if line and not line[0].isspace():
+            name = line.strip()
+        elif name and line.strip():
+            if name == "default" or name.startswith("plughw:"):
+                found.append((name, "%s (%s)" % (line.strip(), name)))
+            name = None
+    return found
+
+
 def sinks():
-    """Speakers and headphones PipeWire knows: [(name, description)]."""
+    """Speakers and headphones PipeWire knows: [(name, description)]. Without PipeWire (a Kodi
+    box), the ALSA playback devices."""
+    if not shutil.which("pactl"):
+        return alsa_devices("aplay")
     try:
         out = subprocess.run(["pactl", "-f", "json", "list", "sinks"], capture_output=True, text=True, timeout=5).stdout
         return [(s["name"], s.get("description") or s["name"]) for s in json.loads(out)]
@@ -152,6 +176,7 @@ class Ears(threading.Thread):
         self.floor = 200.0
         self.teach = None           # a list collecting free-form hearings while the name is taught
         self.listen_now = False     # take a request without the name (after it asked a question)
+        self.last_audio = None      # the request being answered (held.Held): a message is cut from it
 
     # ---- models
     def _load(self):
@@ -193,10 +218,12 @@ class Ears(threading.Thread):
                    "--client-name=BPSS Assistant", "--stream-name=Listening"]
             if mic:
                 cmd.insert(1, "--device=" + mic)
-        else:
+        elif shutil.which("pw-record"):
             cmd = ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "s16", "-"]
             if mic:
                 cmd[1:1] = ["--target", mic]
+        else:                                   # no sound server (a Kodi box): ALSA itself
+            cmd = ["arecord", "-q", "-D", mic or "default", "-r", str(RATE), "-c", "1", "-f", "S16_LE", "-t", "raw"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
 
     def _close(self):
@@ -421,7 +448,7 @@ class Ears(threading.Thread):
         audio, quiet, spoke, t0 = bytearray(said), 0.0, heard_more, time.time()
         thr = max(self.floor * 3.0, 350.0)
         tail = 0.0 if heard_more else 0.0
-        while time.time() - t0 < 9.0:
+        while time.time() - t0 < 15.0:         # long enough for a message to another Assistant
             # a request said in one breath with the name has usually ended: a short wait for more
             if spoke and quiet >= (0.8 if heard_more else 1.0):
                 break
@@ -445,7 +472,14 @@ class Ears(threading.Thread):
         t0 = time.time()
         text = self.transcribe(bytes(audio))
         log("whisper heard %r in %.1fs" % (text, time.time() - t0))
-        self.on_request(text, len(audio) / 2 / RATE)
+        from .held import Held
+        held = self.last_audio = Held(audio, "the request's audio")     # the same buffer, not a copy
+        try:
+            self.on_request(text, len(audio) / 2 / RATE)
+        finally:
+            self.last_audio = None
+            if held.timer is None:              # not a message: wiped now, not 15 s on
+                held.wipe()
 
     def transcribe(self, pcm):
         import numpy as np
@@ -454,6 +488,14 @@ class Ears(threading.Thread):
             a, language="en", beam_size=5, vad_filter=False, condition_on_previous_text=False,
             initial_prompt="Set a timer for 10 minutes. Remind me at 7 pm to take the bins out. Play a song.")
         return " ".join(s.text.strip() for s in segs).strip()
+
+    def words(self, pcm):
+        """Whisper's words with their times in the recording: [(word, start s, end s)]."""
+        import numpy as np
+        a = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
+        segs, _info = self.whisper.transcribe(a, language="en", beam_size=5, vad_filter=False,
+                                              condition_on_previous_text=False, word_timestamps=True)
+        return [(w.word.strip(), w.start, w.end) for s in segs for w in (s.words or [])]
 
     def stop(self):
         self.quit = True

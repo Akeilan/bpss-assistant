@@ -64,10 +64,42 @@ Set `BPSS_ASSISTANT_DEBUG=1` to log what it hears and says on the console.
     python3 tests/test_music_tail.py                  # the song before the pause stays out of a request
     cd app && python3 ../tests/test_spelling_pace.py  # spelled letters take about twice as long
     python3 tests/test_card_screen.py                 # the card stays on the main screen after a wake
+    python3 tests/test_kodi.py                        # music through a stand-in Kodi
+    python3 tests/test_relay.py                       # messages to another Assistant: found, offline, cut
+    python3 tests/test_held.py                        # message audio wiped 15 s after use (takes 16 s)
     tests/ui_shots.sh OUTDIR                          # screenshots on the test display :7
     DISPLAY=:7 python3 tests/ui_card.py OUTDIR        # the card, the tray menu, the music frame
     DISPLAY=:7 python3 tests/ui_tray_settings.py      # Settings from the tray menu, clicked
     DISPLAY=:7 python3 tests/ui_music_names.py        # artists named, artist shuffle, leave-page, pause (online)
+
+## On a Kodi box
+
+The same Assistant without a screen, for a Raspberry Pi running LibreELEC with its Docker add-on:
+`python3 -m bpss_assistant --headless`. It listens, answers, keeps timers, reminders and alarms
+like the desktop one, plays songs through Kodi (the box's YouTube add-on), and pauses whatever Kodi
+is playing while it listens, speaks or sounds an alert. Each box has its own name, set on its page.
+
+It's set up from any browser on the home network at `http://<box>:8765/`: a password is chosen on
+the first visit, then name, voice, volume, microphone, speaker, town, chime, snooze, sensitivity and
+mute, the running timers and reminders (each can be cancelled), what it heard lately, and a box to
+type a request. Only addresses on the home network are served. A new setup starts at 30 % volume.
+
+    pi/build.sh root@BOX      # sends the code and models, builds the image on the box, starts it
+    pi/run.sh                 # (on the box) starts it again: settings stay in /storage/bpss-assistant
+
+The image is Ubuntu 24.04 arm64 with the same library versions as the desktop runtime.
+
+## Messages between Assistants
+
+"Jeeves, tell La Casa dinner is ready": the message goes to the Assistant called La Casa, in your
+own voice (the part of the request after its name, cut out of the recording), and La Casa says
+"Message from Jeeves" and plays it, pausing Kodi meanwhile. A typed request goes as words.
+
+The sender asks first where it last found that name, then every address on the home network
+(port 8765, `/api/hello`). Each side remembers the other (`assistants.json` in the data folder):
+a name it met before but can't reach now is "offline"; a name it never met, it "cannot find".
+Recordings stay in memory on both sides and are never saved: each machine wipes its copy 15 seconds
+after it's done with it (after sending, after playing).
 
 ## Packages
 

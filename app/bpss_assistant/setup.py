@@ -9,23 +9,9 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from . import hearing, speech  # noqa: E402
+from . import hearing, speech, store  # noqa: E402
 
-def _many(model):
-    """Whether a Piper model holds many readers (they're offered one by one, by name)."""
-    import json
-    try:
-        with open(os.path.join(speech.MODELS, "piper", model + ".onnx.json"), encoding="utf-8") as f:
-            return int(json.load(f).get("num_speakers") or 1) > 1
-    except (OSError, ValueError):
-        return False
-
-
-VOICE_NAMES = {"en_US-ljspeech-medium": "Linda (American English, woman)",
-               "en_US-norman-medium": "Norman (American English, man)",
-               "en_GB-northern_english_male-medium": "Northern (British English, man)",
-               "en_GB-aru-medium:8": "Arthur (British English, man)",     # ARU reader 12, picked by ear
-               "en_GB-aru-medium:3": "Albert (British English, man)"}     # ARU reader 01, picked by ear
+VOICE_NAMES = speech.VOICE_NAMES
 
 
 def _label(text, cls=None, wrap=False):
@@ -111,13 +97,7 @@ class SettingsDialog(Gtk.Dialog):
         self.voice = Gtk.ComboBoxText()
         # named voices whose model is installed (a many-reader model offers only its chosen readers),
         # then any other single-voice model under its own name
-        have = set(speech.voices())
-        listed = [v for v in VOICE_NAMES if speech.split_name(v)[0] in have]
-        named_models = {speech.split_name(v)[0] for v in VOICE_NAMES}
-        for v in sorted(have - named_models):
-            if not _many(v):
-                listed.append(v)
-        for v in listed:
+        for v in speech.voice_choices():
             self.voice.append(v, VOICE_NAMES.get(v, v))
         self.voice.append("", "Robot (espeak-ng)")
         if not self.voice.set_active_id(s.get("voice") or ""):
@@ -131,7 +111,7 @@ class SettingsDialog(Gtk.Dialog):
         r += 1
         g.attach(_label("Volume"), 0, r, 1, 1)
         self.volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.1, 1.5, 0.05)
-        self.volume.set_value(float(s.get("volume", 0.9)))
+        self.volume.set_value(float(s.get("volume", store.DEFAULT_VOLUME)))
         self.volume.set_draw_value(False)
         g.attach(self.volume, 1, r, 2, 1)
         r += 1

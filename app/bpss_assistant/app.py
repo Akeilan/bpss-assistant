@@ -48,6 +48,7 @@ class AssistantApp(Gtk.Application):
         self.items = store.Items()
         self.speaker = speech.Speaker(self.settings)
         self.brain = brain.Brain(self.settings, self.items, self.speaker, on_alert=lambda a, on: idle(self._alert, a, on))
+        self.brain.on_tell = self.tell
         self.items.listeners.append(lambda: idle(self._items_changed))
         self._theme()
         appearance.on_change(lambda dark: self._theme())
@@ -362,6 +363,26 @@ class AssistantApp(Gtk.Application):
         self._refresh_card()
         if self.window:
             self.window.refresh()
+
+    def tell(self, rest):
+        """'tell <name> <message>' (on the listener's thread): the message goes to that Assistant,
+        in the speaker's own voice when it was said aloud. The request's audio is wiped 15 seconds
+        after the message is sent (held.py)."""
+        from . import relay
+        from .hearing import RATE
+        held = getattr(self.ears, "last_audio", None) if self.ears else None
+        words = None
+        if held is not None and len(held):
+            try:
+                words = self.ears.words(held.buf)
+            except Exception:       # noqa: BLE001 — without word times the words go as text
+                __import__('traceback').print_exc()
+        try:
+            return relay.tell(rest, (self.settings.get("name") or "").strip(),
+                              (held.buf, RATE) if held is not None and len(held) else None, words)
+        finally:
+            if held is not None:
+                held.done()
 
     def say_with(self, text, voice=None, volume=None, speaker=None):
         s = dict(self.settings)

@@ -1,5 +1,6 @@
 """Songs on YouTube Music, played in BPSS Assistant's own music frame (player.py): every song in the
-same frame, and play / pause / next / back act on it.
+same frame, and play / pause / next / back act on it. Without a screen (headless.py, on a Kodi box)
+BACKEND is set instead, and every call goes to it (kodi.py): the same answers, through Kodi.
 
 The top match is found with yt-dlp reading YouTube Music's own song search (no download); the frame
 opens music.youtube.com/watch?v=<id>. If yt-dlp is missing or YouTube has changed under it, the frame
@@ -10,10 +11,19 @@ import threading
 import time
 import urllib.parse
 
-from . import player as P
-
 SEARCH = "https://music.youtube.com/search?q=%s"
 PLAYER = None
+BACKEND = None          # an object with play, shuffle, control, pause_if_playing and resume
+
+
+class _Frame:
+    """player.py, imported only when there is a music frame (it needs GTK and WebKit)."""
+    def __getattr__(self, name):
+        from . import player
+        return getattr(player, name)
+
+
+P = _Frame()
 
 
 def find(query, timeout=20):
@@ -32,6 +42,25 @@ def find(query, timeout=20):
         return None
     vid, title = line[0].split("\t", 1)
     return (vid, title) if len(vid) == 11 else None
+
+
+def find_songs(query, n=20, timeout=30):
+    """[(video id, title)] of up to n songs for the query (an artist's name gives their songs)."""
+    exe = shutil.which("yt-dlp")
+    if not exe:
+        return []
+    url = SEARCH % urllib.parse.quote_plus(query) + "#songs"
+    try:
+        r = subprocess.run([exe, "--flat-playlist", "--playlist-items", "1:%d" % n, "--no-warnings", "--ignore-config",
+                            "--print", "%(id)s\t%(title)s", url], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = []
+    for line in (r.stdout or "").splitlines():
+        vid, _, title = line.partition("\t")
+        if len(vid) == 11 and vid not in [v for v, _t in out]:
+            out.append((vid, title))
+    return out
 
 
 def find_artist(query, timeout=20):
@@ -75,6 +104,8 @@ def _wait_for(test, secs=8.0):
 def play(query):
     """Play the song; returns what to say: 'Playing <title> by <artist>.' once the frame says what it
     is playing (so a wrong match is heard at once), or just the title if it doesn't say in time."""
+    if BACKEND is not None:
+        return BACKEND.play(query)
     if PLAYER is None:
         return "The music frame isn't available."
     hit = find(query)
@@ -92,6 +123,8 @@ def play(query):
 def shuffle(artist, heard=None):
     """The artist's own shuffle on YouTube Music (their page's Shuffle button), in the music frame;
     returns what to say, with the first song."""
+    if BACKEND is not None:
+        return BACKEND.shuffle(artist, heard)
     if PLAYER is None:
         return "The music frame isn't available."
     name = artist
@@ -112,6 +145,8 @@ def shuffle(artist, heard=None):
 
 def control(action):
     """pause / resume / next / previous in the music frame. True when it took it."""
+    if BACKEND is not None:
+        return BACKEND.control(action)
     return bool(PLAYER is not None and P.call(PLAYER.control, action))
 
 
@@ -128,6 +163,8 @@ def _video_paused(timeout=1.0):
 def pause_if_playing(confirm=2.0):
     """Pause the music while the assistant listens, and wait (up to confirm seconds) until the page
     says it has really stopped. True when the music was playing."""
+    if BACKEND is not None:
+        return BACKEND.pause_if_playing(confirm)
     if PLAYER is None or not P.call(PLAYER.playing):
         return False
     P.call(PLAYER.control, "pause")
@@ -141,5 +178,7 @@ def pause_if_playing(confirm=2.0):
 
 
 def resume(_paused=True):
+    if BACKEND is not None:
+        return BACKEND.resume(_paused)
     if PLAYER is not None:
         P.call(PLAYER.control, "resume")

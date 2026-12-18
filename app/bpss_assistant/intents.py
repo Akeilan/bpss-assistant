@@ -24,6 +24,10 @@ def _strip(t, span):
     return (t[:span[0]] + " " + t[span[1]:]).strip()
 
 
+# "tell La Casa dinner is ready" (not "tell me the time")
+TELL = re.compile(r"^\W*(?:(?:please|can you|could you|would you)\W+)?tell\W+(?!(?:me|us|you|the time)\b)(\w.*)$", re.I | re.S)
+
+
 def parse(text, now, name=""):
     """What was asked. When the whole of it means nothing but one of its sentences does ("Thanks,
     Jeeves. Stop." heard as "Thanks for boys. Stop."), the last sentence that means something wins."""
@@ -55,6 +59,9 @@ def _parse(text, now, name=""):
     for n in (name or "").lower().split("|"):
         if n.strip():
             bare = re.sub(r"^\W*(?:hey |ok |okay )?%s\b\W*" % re.escape(n.strip()), "", bare, flags=re.I)
+    m = TELL.match(bare)                # a message for another Assistant: its words are its own
+    if m:
+        return {"kind": "tell", "rest": m.group(1).strip(), "heard": text}
     sp = _spell(text) or calc.parse(bare)
     if sp:
         sp["heard"] = text
