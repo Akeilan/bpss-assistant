@@ -7,7 +7,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from . import APP_NAME, store  # noqa: E402
+from . import APP_NAME, card, store  # noqa: E402
 from . import words as W  # noqa: E402
 
 STATE_TEXT = {
@@ -369,8 +369,9 @@ class Bubble(Gtk.Window):
         return False
 
     def _place(self):
-        disp = Gdk.Display.get_default()
-        mon = disp.get_primary_monitor() or disp.get_monitor(0)
+        mon = card.main_monitor()
+        if mon is None:
+            return
         geo = mon.get_workarea()
         w, _h = self.get_size()
         self.move(geo.x + geo.width - w - 16, geo.y + 16)

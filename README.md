@@ -63,6 +63,7 @@ Set `BPSS_ASSISTANT_DEBUG=1` to log what it hears and says on the console.
     cd app && python3 ../tests/test_speech_locale.py  # the voice under a decimal-comma locale
     python3 tests/test_music_tail.py                  # the song before the pause stays out of a request
     cd app && python3 ../tests/test_spelling_pace.py  # spelled letters take about twice as long
+    python3 tests/test_card_screen.py                 # the card stays on the main screen after a wake
     tests/ui_shots.sh OUTDIR                          # screenshots on the test display :7
     DISPLAY=:7 python3 tests/ui_card.py OUTDIR        # the card, the tray menu, the music frame
     DISPLAY=:7 python3 tests/ui_tray_settings.py      # Settings from the tray menu, clicked

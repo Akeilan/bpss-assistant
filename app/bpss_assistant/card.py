@@ -21,6 +21,21 @@ from . import words as W  # noqa: E402
 
 WIDTH, HEIGHT, GAP, PAD = 408, 307, 24, 16
 
+
+def main_monitor(disp=None):
+    """The main screen: the primary one, else the one furthest top-left. Not GDK's monitor 0: when
+    the screens wake from the screensaver X detects them again and that list can come back in
+    another order, which put the card on the second screen while the HUD stayed on the first."""
+    disp = disp or Gdk.Display.get_default()
+    mon = disp.get_primary_monitor()
+    if mon is not None:
+        return mon
+    mons = [disp.get_monitor(i) for i in range(disp.get_n_monitors())]
+    mons = [m for m in mons if m is not None]
+    if not mons:
+        return None
+    return min(mons, key=lambda m: (m.get_geometry().x, m.get_geometry().y))
+
 # the HUD's colours (hud.conf): default d1ccf6, gold ffd966, cyan 5fe3ff, green 39ff14, pink ff5a7a, dim 8f86b8
 FG = (0xd1 / 255, 0xcc / 255, 0xf6 / 255)
 GOLD = (1.0, 0xd9 / 255, 0x66 / 255)
@@ -235,14 +250,33 @@ class Card(Gtk.Window):
         self.connect("button-press-event", self._press)
         self.hits = []
         self.heard = ("", "")
+        self._place_id = 0
         self.place()
-        Gdk.Screen.get_default().connect("monitors-changed", lambda *_: self.place())
+        Gdk.Screen.get_default().connect("monitors-changed", lambda *_: self.place_soon())
+        disp = Gdk.Display.get_default()
+        disp.connect("monitor-added", lambda *_: self.place_soon())
+        disp.connect("monitor-removed", lambda *_: self.place_soon())
         GLib.timeout_add(1000, lambda: (self.queue_draw(), True)[1])
 
+    def place_soon(self):
+        """After the screens settle (they come back one by one, and the window manager rehomes
+        windows as they do), put the card back in its corner: now, then again 1.5 s after the
+        last change."""
+        self.place()
+        if self._place_id:
+            GLib.source_remove(self._place_id)
+        self._place_id = GLib.timeout_add(1500, self._place_later)
+
+    def _place_later(self):
+        self._place_id = 0
+        self.place()
+        return False
+
     def place(self):
-        """Top left of the main screen, mirroring the HUD (which is on monitor 0, top right)."""
-        disp = Gdk.Display.get_default()
-        mon = disp.get_monitor(0) or disp.get_primary_monitor()
+        """Top left of the main screen, mirroring the HUD (top right of the primary screen)."""
+        mon = main_monitor()
+        if mon is None:
+            return
         geo = mon.get_geometry()
         self.move(geo.x + GAP, geo.y + GAP)
 
