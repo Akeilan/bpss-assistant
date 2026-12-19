@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 
-from . import MODELS
+from . import MODELS, aec
 
 RATE = 16000
 CHUNK = 1600                    # 0.1 s
@@ -41,11 +41,13 @@ def sources():
     try:
         out = subprocess.run(["pactl", "-f", "json", "list", "sources"], capture_output=True, text=True, timeout=5).stdout
         return [(s["name"], s.get("description") or s["name"]) for s in json.loads(out)
-                if not s["name"].endswith(".monitor") and s.get("monitor_of_sink") in (None, "", "n/a")]
+                if not s["name"].endswith(".monitor") and s.get("monitor_of_sink") in (None, "", "n/a")
+                and not s["name"].startswith(aec.PREFIX)]
     except Exception:       # noqa: BLE001
         try:
             out = subprocess.run(["pactl", "list", "short", "sources"], capture_output=True, text=True, timeout=5).stdout
-            return [(l.split("\t")[1], l.split("\t")[1]) for l in out.splitlines() if ".monitor" not in l]
+            return [(l.split("\t")[1], l.split("\t")[1]) for l in out.splitlines()
+                    if ".monitor" not in l and aec.PREFIX not in l]
         except Exception:   # noqa: BLE001
             return []
 
@@ -179,6 +181,7 @@ class Ears(threading.Thread):
         self.last_audio = None      # the request being answered (held.Held): a message is cut from it
         self.hint_names = None      # set by the app: names messages go to, for Whisper's hint
         self.deaf_until = 0.0       # its own name is ignored until then (relay.py: a message it sent is playing)
+        self.aec = aec.EchoCancel(log)  # the mic with this machine's own sound taken out
 
     # ---- models
     def _load(self):
@@ -218,8 +221,11 @@ class Ears(threading.Thread):
         if shutil.which("parec"):
             cmd = ["parec", "--rate=%d" % RATE, "--channels=1", "--format=s16le", "--raw", "--latency-msec=100",
                    "--client-name=BPSS Assistant", "--stream-name=Listening"]
-            if mic:
-                cmd.insert(1, "--device=" + mic)
+            src = None
+            if self.settings.get("echo_cancel", True) and not os.environ.get("BPSS_ASSISTANT_NO_AEC"):
+                src = self.aec.start(mic, self.settings.get("speaker") or "")
+            if src or mic:
+                cmd.insert(1, "--device=" + (src or mic))
         elif shutil.which("pw-record"):
             cmd = ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "s16", "-"]
             if mic:
@@ -229,6 +235,7 @@ class Ears(threading.Thread):
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
 
     def _close(self):
+        self.aec.stop()
         p, self.proc = self.proc, None
         if p is not None:
             try:
@@ -356,8 +363,8 @@ class Ears(threading.Thread):
                 continue
             kind, end = hit
             if kind == "name" and time.time() < self.deaf_until:
-                # a message it just sent is playing on another Assistant nearby, and that one says
-                # "Message from <this name>": not a call for this one
+                # a message it just sent is playing on another Assistant nearby, with this name in
+                # it: not a call for this one
                 log("name ignored: a message it sent is playing elsewhere (%.1fs left)" % (self.deaf_until - time.time()))
                 rec, fed = self._recogniser(), 0
                 ring.clear()

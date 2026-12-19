@@ -16,6 +16,7 @@ DEFAULTS = {
     "heard_as": [],             # how the listening model hears the name, when taught (C: teach)
     "mic": "",                  # a PipeWire source name; "" = the system's default input
     "speaker": "",              # a PipeWire sink name for its voice and chimes; "" = the system's default output
+    "echo_cancel": True,        # take this machine's own sound (music, its voice) out of the mic (aec.py)
     "voice": "en_US-ljspeech-medium",
     "volume": 0.3,              # a new setup starts at 30 % until it's changed (the user's rule)
     "sensitivity": 0.75,        # how sure the wake-word match must be, 0.5 .. 0.95

@@ -249,7 +249,7 @@ def send(host, port, sender, text, wav=None, timeout=35, to="", mine=None, place
 
 
 # how long the other Assistant takes to play a message, after it has taken it: it pauses Kodi,
-# chimes and says "Message from <sender>" before the message (seen on a Pi 4: the intro began 4 s
+# chimes and says "Message." before the message (seen on a Pi 4: the intro began 4 s
 # after sending), then a margin
 LEAD_SECONDS = 5.5
 MARGIN_SECONDS = 2.0

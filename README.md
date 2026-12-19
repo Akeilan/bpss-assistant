@@ -34,6 +34,11 @@ doesn't know. Before it wakes, Whisper checks that the name was really said, so 
 or a dog barking doesn't wake it. Timers and reminders survive restarts; ones missed while the
 computer was off are announced when it's back.
 
+It hears the room, not itself: PipeWire's echo canceller (WebRTC's) takes everything this computer
+plays (the music, its own voice, a video) out of the microphone before it listens, so its name sung
+in a song doesn't wake it. A TV or another speaker that isn't played through this computer stays
+in. Without PipeWire's echo-cancel module (a Kodi box on plain ALSA) it reads the mic as it is.
+
 A card in the top-left corner of the main screen shows what it's doing, the timers, the next
 reminders, the song and the last answer. Its tray icon (and a right-click on the card) opens the
 menu: show or hide the card, the music frame, mute, a new schedule, the window, Settings.
@@ -93,8 +98,10 @@ The image is Ubuntu 24.04 arm64 with the same library versions as the desktop ru
 ## Messages between Assistants
 
 "Jeeves, tell La Casa dinner is ready": the message goes to the Assistant called La Casa, in your
-own voice (the part of the request after its name, cut out of the recording), and La Casa says
-"Message from Jeeves" and plays it, pausing Kodi meanwhile. A typed request goes as words.
+own voice (the part of the request after its name, cut out of the recording), and La Casa chimes,
+says "Message" and plays it, pausing Kodi meanwhile. It doesn't say who sent it, so the sender's
+name never comes out of a speaker where another Assistant could wake to it; who it was from is in
+La Casa's list of messages. A typed request goes as words.
 
 The sender asks first where it last found that name, then every address on the home network
 (port 8765, `/api/hello`). Each side remembers the other (`assistants.json` in the data folder):

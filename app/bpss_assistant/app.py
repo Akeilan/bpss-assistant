@@ -367,8 +367,9 @@ class AssistantApp(Gtk.Application):
             self.window.refresh()
 
     def _deaf_while_played(self, seconds):
-        """The other Assistant says "Message from <this name>" aloud: if it's within earshot, this
-        one would wake to it. Its own name is ignored for as long as the message plays there."""
+        """A message this one sent is playing on another Assistant; if it's within earshot and the
+        message itself has this name in it, this one would wake to it. Its own name is ignored for
+        as long as the message plays there."""
         import time as _t
         if self.ears is not None:
             self.ears.deaf_until = _t.time() + seconds

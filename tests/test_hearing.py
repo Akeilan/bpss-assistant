@@ -60,7 +60,7 @@ def main():
         ("Jarvis, play Blue Train by John Coltrane.", "jarvis", True),
         ("Solara, what time is it?", "jarvis", False),        # someone else's assistant name: no answer
         ("I put the pasta on for ten minutes.", "solara", False),
-        # another Assistant nearby playing a message this one sent: "Message from Jeeves." isn't a call
+        # another Assistant nearby playing a message this one sent, with its name in it: not a call
         ("Message from Jeeves. Clean your room.", "jeeves", False, 30),
         ("Jeeves, what time is it?", "jeeves", False, 30),            # the whole window, even its owner
         # window over: the name goes on to Whisper's check again ("checked"); whether Whisper then

@@ -143,8 +143,9 @@ class Headless:
             music.resume(True)
 
     def _deaf_while_played(self, seconds):
-        """The other Assistant says "Message from <this name>" aloud: if it's within earshot, this
-        one would wake to it. Its own name is ignored for as long as the message plays there."""
+        """A message this one sent is playing on another Assistant; if it's within earshot and the
+        message itself has this name in it, this one would wake to it. Its own name is ignored for
+        as long as the message plays there."""
         import time as _t
         if self.ears is not None:
             self.ears.deaf_until = _t.time() + seconds
@@ -192,7 +193,7 @@ class Headless:
                 held.done()
 
     def receive(self, sender, text, wav=None, to=""):
-        """A message from another Assistant: Kodi pauses, a chime, "Message from <sender>", then the
+        """A message from another Assistant: Kodi pauses, a chime, "Message.", then the
         sender's own recording (or the words, in this Assistant's voice), and Kodi goes on. wav is a
         held.Held: wiped 15 seconds after it has played. to: the person or place it's for, when the
         sender named one ("Message for Dad from Jeeves.").
@@ -255,7 +256,9 @@ class Headless:
             try:
                 self.speaker.ready()
                 self.speaker.chime("alert")
-                intro = ("%s." % head) if sender else ("A message for %s." % to if to else "A message.")
+                # just "Message.": no sender's name aloud, so it can't wake the Assistant that sent it
+                # (or any other) if that one is within earshot. Who it's from stays in the card's list.
+                intro = "Message."
                 if wav:
                     self.speaker.say(intro)
                     self.speaker.play_wav(wav.buf)
