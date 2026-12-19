@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, brain, hearing, music, speech, store
+from . import VERSION, brain, hearing, music, speech, store, users
 from .hearing import log
 
 
@@ -24,6 +24,7 @@ class Headless:
         self.speaker = speech.Speaker(self.settings)
         self.brain = brain.Brain(self.settings, self.items, self.speaker, on_alert=self._alert)
         self.brain.on_tell = self.tell
+        self.brain.unjoin_tell = self.unjoin_tell
         self.ears = None
         self.ears_state = "loading"
         self.heard = []                 # the last few (time, heard, answer), newest first, for the web page
@@ -38,6 +39,7 @@ class Headless:
     # ---- start and stop
     def run(self, port=None):
         log("BPSS Assistant %s, headless" % VERSION)
+        users.ensure()
         self.speaker.warm()
         self.ears = hearing.Ears(self.settings, on_state=self._on_state, on_request=self._request,
                                  on_stopword=self._stopword)
@@ -146,6 +148,14 @@ class Headless:
         from .hearing import log as _log
         _log("own name ignored for %.1fs while the message plays" % seconds)
 
+    def unjoin_tell(self, text):
+        """"Telecosa, it's time to go." (tell run into the name): the request with the name as a
+        message target, or None."""
+        from . import relay
+        me = (self.settings.get("name") or "").strip()
+        names = [v[0] for v in relay.targets(me, users.names(), users.places(self.settings)).values()]
+        return relay.unjoin(text, names)
+
     def tell(self, rest):
         """'tell <name> <message>' (on the listener's thread): the message goes to that Assistant,
         in the speaker's own voice when it was said aloud. The request's audio is wiped 15 seconds
@@ -162,21 +172,25 @@ class Headless:
         try:
             return relay.tell(rest, (self.settings.get("name") or "").strip(),
                               (held.buf, RATE) if held is not None and len(held) else None, words,
-                              on_sent=self._deaf_while_played)
+                              on_sent=self._deaf_while_played, mine=users.names(),
+                              places=users.places(self.settings))
         finally:
             if held is not None:
                 held.done()
 
-    def receive(self, sender, text, wav=None):
+    def receive(self, sender, text, wav=None, to=""):
         """A message from another Assistant: Kodi pauses, a chime, "Message from <sender>", then the
         sender's own recording (or the words, in this Assistant's voice), and Kodi goes on. wav is a
-        held.Held: wiped 15 seconds after it has played."""
-        threading.Thread(target=self._play_message, args=(sender, text, wav), daemon=True, name="message").start()
+        held.Held: wiped 15 seconds after it has played. to: the person or place it's for, when the
+        sender named one ("Message for Dad from Jeeves.")."""
+        threading.Thread(target=self._play_message, args=(sender, text, wav, to), daemon=True, name="message").start()
 
-    def _play_message(self, sender, text, wav):
+    def _play_message(self, sender, text, wav, to=""):
         with self._message_lock:
-            log("message from %r: %r (%s)" % (sender, text, "recording %d bytes" % len(wav) if wav else "text"))
-            self.heard.insert(0, (time.time(), "Message from %s" % (sender or "another assistant"), text))
+            log("message from %r%s: %r (%s)" % (sender, " for %r" % to if to else "", text,
+                                                 "recording %d bytes" % len(wav) if wav else "text"))
+            head = "Message%s from %s" % (" for %s" % to if to else "", sender or "another assistant")
+            self.heard.insert(0, (time.time(), head, text))
             del self.heard[8:]
             paused = music.pause_if_playing()
             if self.ears:
@@ -184,7 +198,7 @@ class Headless:
             try:
                 self.speaker.ready()
                 self.speaker.chime("alert")
-                intro = "Message from %s." % sender if sender else "A message."
+                intro = ("%s." % head) if sender else ("A message for %s." % to if to else "A message.")
                 if wav:
                     self.speaker.say(intro)
                     self.speaker.play_wav(wav.buf)

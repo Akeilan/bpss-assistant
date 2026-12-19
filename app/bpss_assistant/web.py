@@ -23,7 +23,7 @@ import urllib.parse
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import APP_NAME, VERSION, config_dir, hearing, speech, store, weather
+from . import APP_NAME, VERSION, config_dir, hearing, speech, store, users, weather
 from .hearing import log
 
 PORT = int(os.environ.get("BPSS_ASSISTANT_WEB_PORT") or 8765)
@@ -136,9 +136,9 @@ ul.items li:first-child{border-top:0}
 .heard .a{color:var(--cyan)}
 form.grid{display:grid;grid-template-columns:170px 1fr;gap:12px 16px;align-items:center}
 form.grid label{color:var(--dim)}
-input[type=text],input[type=password],select,input[type=number]{width:100%;background:var(--field);color:var(--fg);
+input[type=text],input[type=password],select,input[type=number],textarea{width:100%;background:var(--field);color:var(--fg);
 border:1px solid #7c6bd6;border-radius:8px;padding:9px 10px;font:inherit}
-input:focus,select:focus{outline:2px solid var(--cyan);outline-offset:1px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--cyan);outline-offset:1px}
 input[type=range]{width:100%;accent-color:var(--cyan)}
 .row{display:flex;gap:10px;align-items:center}
 button{background:linear-gradient(#3a2d78,#2a2059);color:var(--fg);border:1px solid var(--cyan);border-radius:9px;
@@ -265,6 +265,10 @@ def main_page(app, msg=""):
  <button type='button' onclick='findTown()'>Find</button></div><div id='places' class='note'>%(placenote)s</div></div>
 <label for='sens'>Wake sensitivity</label><div class='row'><input type='range' id='sens' name='sensitivity' min='0.5' max='0.95' step='0.05' value='%(sens)s'
  oninput="this.nextElementSibling.textContent=this.value"><span>%(sens)s</span></div>
+<label for='users'>Who it's for</label><div><textarea id='users' name='users' rows='3'>%(users)s</textarea>
+ <div class='note'>One person a line, each name they go by after a comma: Ron, Dad. “Tell Dad …” on any Assistant comes here.</div></div>
+<label for='locations'>Locations</label><div><input type='text' id='locations' name='locations' value='%(locations)s' placeholder="Lara's room, Kids' rooms">
+ <div class='note'>Where it is, separated by commas: “tell the kids' rooms …” comes here.</div></div>
 <label for='snooze'>Snooze (minutes)</label><input type='number' id='snooze' name='snooze_minutes' min='1' max='60' value='%(snooze)s'>
 <label for='chime'>Chime on its name</label><div><input type='checkbox' id='chime' name='chime' %(chime)s></div>
 <label for='muted'>Mute (stop listening)</label><div><input type='checkbox' id='muted' name='muted' %(muted)s></div>
@@ -285,6 +289,7 @@ def main_page(app, msg=""):
         town=_e(place.get("short") or place.get("name") or ""),
         placenote=_e("Weather for %s." % place.get("name")) if place.get("name") else "No town set: weather asks for one.",
         sens=_e(s.get("sensitivity", 0.75)), snooze=_e(s.get("snooze_minutes", 9)),
+        users=_e(users.to_text(users.load()).replace(",", ", ")), locations=_e(", ".join(users.places(s))),
         chime="checked" if s.get("chime", True) else "", muted="checked" if s.get("muted") else "")
     return _page(title, body)
 
@@ -369,7 +374,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/hello":                # other Assistants finding this one (relay.py)
             name = (self.app.settings.get("name") or "").strip()
-            return self._send(200, json.dumps({"assistant": APP_NAME, "name": name, "version": VERSION}).encode(),
+            return self._send(200, json.dumps({"assistant": APP_NAME, "name": name, "version": VERSION,
+                                               "users": users.names(), "places": users.places(self.app.settings)}).encode(),
                               "application/json")
         signed = self.auth.valid(self._token())
         if not signed:
@@ -459,6 +465,14 @@ class Handler(BaseHTTPRequestHandler):
         view.release()
         sender = urllib.parse.unquote(self.headers.get("X-From") or "")[:40]
         text = urllib.parse.unquote(self.headers.get("X-Text") or "")[:500]
+        to = " ".join(urllib.parse.unquote(self.headers.get("X-To") or "").split())[:40]
+
+        def listed(h):
+            try:
+                v = json.loads(urllib.parse.unquote(self.headers.get(h) or "null"))
+            except ValueError:
+                return None
+            return v if isinstance(v, list) else None
         wav = None
         if got == n and body[:4] == b"RIFF" and body[8:12] == b"WAVE":
             wav = Held(body, "the message from %s" % (sender or "another assistant"))
@@ -476,8 +490,8 @@ class Handler(BaseHTTPRequestHandler):
                 port = int(self.headers.get("X-Port") or relay.PORT)
             except ValueError:
                 port = relay.PORT
-            relay.remember(sender, host, port)
-        self.app.receive(sender, text, wav)
+            relay.remember(sender, host, port, listed("X-Users"), listed("X-Places"))
+        self.app.receive(sender, text, wav, to)
         return self._send(200, b'{"ok": true}', "application/json")
 
     def _save_settings(self, f):
@@ -497,7 +511,8 @@ class Handler(BaseHTTPRequestHandler):
                  mic=f.get("mic", ""), speaker=f.get("speaker", ""),
                  sensitivity=round(num("sensitivity", 0.5, 0.95, 0.75), 2),
                  snooze_minutes=int(num("snooze_minutes", 1, 60, 9)),
-                 chime="chime" in f, muted="muted" in f)
+                 chime="chime" in f, muted="muted" in f, locations=users.parse_places(f.get("locations", "")))
+        users.save(users.parse(f.get("users", "")))
         if f.get("place_pick"):
             try:
                 p = json.loads(f["place_pick"])

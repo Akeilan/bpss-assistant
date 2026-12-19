@@ -29,6 +29,7 @@ class Brain:
         self.speaker = speaker
         self.on_alert = on_alert or (lambda alert, on: None)
         self.on_tell = None             # set by the app: passes "tell <name> <message>" on (relay.py)
+        self.unjoin_tell = None         # set by the app: "Telecosa, ..." -> "La Casa, ..." or None
         self.now = now or dt.datetime.now
         self.pending = None           # the question it asked: ('timer_length', label) and so on
         self.alert = None
@@ -152,6 +153,10 @@ class Brain:
             return "It's %s." % W.say_time(now), False
         if k == "date":
             return "It's %s." % now.strftime("%A, %B %-d"), False
+        if self.on_tell is not None and self.unjoin_tell is not None:
+            rest = self.unjoin_tell(it.get("heard") or "")     # "Telecosa, it's time to go."
+            if rest:
+                return self.on_tell(rest), False
         if len(re.findall(r"[a-z]+", (it.get("heard") or "").lower())) >= 3:
             # it heard you clearly enough: it just can't do that (yet)
             return "Sorry, I can't help with that yet. I can do timers, reminders, alarms, music, the weather, spelling, sums and conversions.", False

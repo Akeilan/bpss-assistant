@@ -10,7 +10,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-from . import APP_ID, APP_NAME, appearance, brain, hearing, music, speech, store, theme  # noqa: E402
+from . import APP_ID, APP_NAME, appearance, brain, hearing, music, speech, store, theme, users  # noqa: E402
 
 AUTOSTART = """[Desktop Entry]
 Type=Application
@@ -49,6 +49,7 @@ class AssistantApp(Gtk.Application):
         self.speaker = speech.Speaker(self.settings)
         self.brain = brain.Brain(self.settings, self.items, self.speaker, on_alert=lambda a, on: idle(self._alert, a, on))
         self.brain.on_tell = self.tell
+        self.brain.unjoin_tell = self.unjoin_tell
         self.items.listeners.append(lambda: idle(self._items_changed))
         self._theme()
         appearance.on_change(lambda dark: self._theme())
@@ -373,6 +374,14 @@ class AssistantApp(Gtk.Application):
         from .hearing import log as _log
         _log("own name ignored for %.1fs while the message plays" % seconds)
 
+    def unjoin_tell(self, text):
+        """"Telecosa, it's time to go." (tell run into the name): the request with the name as a
+        message target, or None."""
+        from . import relay
+        me = (self.settings.get("name") or "").strip()
+        names = [v[0] for v in relay.targets(me, users.names(), users.places(self.settings)).values()]
+        return relay.unjoin(text, names)
+
     def tell(self, rest):
         """'tell <name> <message>' (on the listener's thread): the message goes to that Assistant,
         in the speaker's own voice when it was said aloud. The request's audio is wiped 15 seconds
@@ -389,7 +398,8 @@ class AssistantApp(Gtk.Application):
         try:
             return relay.tell(rest, (self.settings.get("name") or "").strip(),
                               (held.buf, RATE) if held is not None and len(held) else None, words,
-                              on_sent=self._deaf_while_played)
+                              on_sent=self._deaf_while_played, mine=users.names(),
+                              places=users.places(self.settings))
         finally:
             if held is not None:
                 held.done()
@@ -407,4 +417,8 @@ class AssistantApp(Gtk.Application):
 
 def main(argv=None):
     appearance.apply_initial()
+    try:
+        users.ensure()
+    except OSError:
+        pass
     return AssistantApp().run(argv if argv is not None else sys.argv)

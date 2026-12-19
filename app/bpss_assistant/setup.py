@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from . import hearing, speech, store  # noqa: E402
+from . import hearing, speech, store, users  # noqa: E402
 
 VOICE_NAMES = speech.VOICE_NAMES
 
@@ -125,6 +125,23 @@ class SettingsDialog(Gtk.Dialog):
         sens.pack_start(_label("only when sure", "note"), False, False, 0)
         g.attach(sens, 1, r, 2, 1)
         r += 1
+        g.attach(_label("Who it's for"), 0, r, 1, 1)
+        self.users = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False)
+        self.users.get_buffer().set_text(users.to_text(users.load()).replace(",", ", ").rstrip("\n"))
+        uw = Gtk.ScrolledWindow(min_content_height=64)
+        uw.set_shadow_type(Gtk.ShadowType.IN)
+        uw.add(self.users)
+        ub = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        ub.pack_start(uw, False, False, 0)
+        ub.pack_start(_label("One person a line, each name they go by after a comma: Ron, Dad. "
+                             "“Tell Dad …” on another Assistant comes here.", "note", wrap=True), False, False, 0)
+        g.attach(ub, 1, r, 2, 1)
+        r += 1
+        g.attach(_label("Locations"), 0, r, 1, 1)
+        self.locations = Gtk.Entry(text=", ".join(users.places(s)), placeholder_text="Lara's room, Kids' rooms",
+                                   hexpand=True)
+        g.attach(self.locations, 1, r, 2, 1)
+        r += 1
         g.attach(_label("Snooze for"), 0, r, 1, 1)
         sb = Gtk.Box(spacing=6)
         self.snooze = Gtk.SpinButton.new_with_range(1, 60, 1)
@@ -173,8 +190,10 @@ class SettingsDialog(Gtk.Dialog):
         self.theme.set_active_id(s.get("theme") or "auto")
         g.attach(self.theme, 1, r, 1, 1)
         r += 1
-        g.attach(_label("What it hears is understood on this computer and never kept or sent anywhere. "
-                        "Only song searches, the weather for your town and exchange rates go online.", "note", wrap=True), 0, r, 3, 1)
+        g.attach(_label("What it hears is understood on this computer and never kept. Only a message you ask it to "
+                        "pass on leaves it, to the other Assistant on your home network, and both wipe it 15 seconds "
+                        "after use. Only song searches, the weather for your town and exchange rates go online.",
+                        "note", wrap=True), 0, r, 3, 1)
         self.heard_as = list(s.get("heard_as") or [])
         self._name_changed()
         self._lvl = app.add_level_listener(self._on_level)
@@ -312,5 +331,8 @@ class SettingsDialog(Gtk.Dialog):
                  voice=self.voice.get_active_id() or "", volume=round(self.volume.get_value(), 2),
                  sensitivity=round(self.sens.get_value(), 2), snooze_minutes=self.snooze.get_value_as_int(),
                  chime=self.chime.get_active(), autostart=self.autostart.get_active(), card=self.card.get_active(),
-                 theme=self.theme.get_active_id() or "auto", weather_place=self.place)
+                 theme=self.theme.get_active_id() or "auto", weather_place=self.place,
+                 locations=users.parse_places(self.locations.get_text()))
         s.save()
+        b = self.users.get_buffer()
+        users.save(users.parse(b.get_text(b.get_start_iter(), b.get_end_iter(), False)))

@@ -66,6 +66,7 @@ Set `BPSS_ASSISTANT_DEBUG=1` to log what it hears and says on the console.
     python3 tests/test_card_screen.py                 # the card stays on the main screen after a wake
     python3 tests/test_kodi.py                        # music through a stand-in Kodi
     python3 tests/test_relay.py                       # messages to another Assistant: found, offline, cut
+    python3 tests/test_people.py                      # messages for people and places, "Telecosa"
     python3 tests/test_held.py                        # message audio wiped 15 s after use (takes 16 s)
     tests/ui_shots.sh OUTDIR                          # screenshots on the test display :7
     DISPLAY=:7 python3 tests/ui_card.py OUTDIR        # the card, the tray menu, the music frame
@@ -100,6 +101,18 @@ The sender asks first where it last found that name, then every address on the h
 a name it met before but can't reach now is "offline"; a name it never met, it "cannot find".
 Recordings stay in memory on both sides and are never saved: each machine wipes its copy 15 seconds
 after it's done with it (after sending, after playing).
+
+Messages can be for people and places as well. Each Assistant has:
+
+- **Who it's for:** `users.csv` in its config folder, one person a line, each name they go by in its
+  own cell (`Ron,Dad`). A new setup has the line `everyone,everywhere`.
+- **Locations:** one comma-separated field in its settings (`Lara's room, Kids' rooms`).
+
+Both are set in the settings window or on the settings page, and other Assistants learn them from
+`/api/hello` and from the messages it sends. "Tell Dad …" goes to every Assistant with Dad among its
+users, "tell the kids' rooms …" to every one in that location, "tell everyone …" to all of them
+(never back to the sender), and the receiver says "Message for Dad from Jeeves". If Whisper runs
+"tell" into the name ("Telecosa"), it's still taken as "tell La Casa".
 
 ## Packages
 

@@ -13,20 +13,25 @@ The message is the speaker's own voice: the part of the request after the name, 
 recording with Whisper's word times, sent as WAV in the request body (POST /api/message), with the
 words as text beside it. It lives in memory only, on both sides, and is never written down: each
 machine wipes it 15 seconds after it's done with it (sent, or played; held.py). A typed
-request (no recording) is sent as text, and read out by the other Assistant's voice."""
+request (no recording) is sent as text, and read out by the other Assistant's voice.
+
+A message can also be for a person: each Assistant has its expected users (users.py, "Ron,Dad"),
+given in /api/hello and with each message it sends. "tell Dad ..." goes to every Assistant that has
+Dad among its users, "tell everyone ..." to every one that keeps the default "everyone". Its
+locations ("Lara's room, Kids' rooms", in its settings) work the same way: "tell the kids' rooms ..."."""
 import concurrent.futures
-import io
+import difflib
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import threading
 import time
 import urllib.parse
 import urllib.request
-import wave
 
-from . import data_dir
+from . import data_dir, users
 from .held import Held, wipe_bytes
 from .hearing import _key, log
 
@@ -41,7 +46,7 @@ def _path():
 
 
 def known():
-    """{lower name: {name, host, port, seen}} of every Assistant found before."""
+    """{lower name: {name, host, port, seen, users, places}} of every Assistant found before."""
     try:
         with open(_path(), encoding="utf-8") as f:
             return json.load(f)
@@ -49,26 +54,41 @@ def known():
         return {}
 
 
-def remember(name, host, port):
+def remember(name, host, port, who=None, places=None):
+    """Note where an Assistant is, and its users and locations when given (kept as they were when not)."""
     with LOCK:
         k = known()
-        k[name.lower()] = {"name": name, "host": host, "port": port, "seen": time.time()}
+        old = k.get(name.lower()) or {}
+        k[name.lower()] = {"name": name, "host": host, "port": port, "seen": time.time(),
+                           "users": _clean(who) if who is not None else old.get("users", []),
+                           "places": _clean(places) if places is not None else old.get("places", [])}
         tmp = _path() + ".new"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(k, f, indent=1, sort_keys=True)
         os.replace(tmp, _path())
 
 
+def _clean(who):
+    out = []
+    for n in who or []:
+        if isinstance(n, str) and n.strip() and len(out) < 200:
+            out.append(" ".join(n.split())[:40])
+    return out
+
+
 # ---- finding them
 def hello(host, port=PORT, timeout=PROBE_TIMEOUT):
-    """The Assistant's name at host, or None."""
+    """(name, users, locations) of the Assistant at host, or None."""
     try:
         with urllib.request.urlopen("http://%s:%d/api/hello" % (_host(host), port), timeout=timeout) as r:
-            d = json.loads(r.read(4096).decode("utf-8"))
+            d = json.loads(r.read(16384).decode("utf-8"))
     except (OSError, ValueError):
         return None
     name = d.get("name") if isinstance(d, dict) and d.get("assistant") == "BPSS Assistant" else None
-    return name.strip() if isinstance(name, str) and name.strip() else None
+    if not (isinstance(name, str) and name.strip()):
+        return None
+    lists = [_clean(d.get(k) if isinstance(d.get(k), list) else []) for k in ("users", "places")]
+    return (name.strip(), *lists)
 
 
 def _host(h):
@@ -95,21 +115,22 @@ def own_networks():
 
 
 def scan(want=None):
-    """{lower name: (name, host, port)} of the Assistants answering on the home network. With want
-    (a lower name), it stops as soon as that one answers."""
-    found, mine = {}, set()
+    """{lower name: (name, host, port)} of the Assistants answering on the home network, each one
+    remembered with its users. With want (a lower name), it stops as soon as that one answers."""
+    found = {}
     hosts = []
     for ip, net in own_networks():
-        mine.add(str(ip))
         hosts += [str(h) for h in net.hosts() if h != ip]
     stop = threading.Event()
 
     def ask(h):
         if stop.is_set():
             return
-        n = hello(h)
-        if n:
+        got = hello(h)
+        if got:
+            n, who, places = got
             found[n.lower()] = (n, h, PORT)
+            remember(n, h, PORT, who, places)
             if want and n.lower() == want:
                 stop.set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
@@ -123,14 +144,55 @@ def find(name):
     want = name.lower()
     k = known().get(want)
     if k:
-        n = hello(k["host"], k.get("port", PORT))
-        if n and n.lower() == want:
-            remember(n, k["host"], k.get("port", PORT))
-            return n, k["host"], k.get("port", PORT)
-    hit = scan(want).get(want)
-    if hit:
-        remember(*hit)
-    return hit
+        got = hello(k["host"], k.get("port", PORT))
+        if got and got[0].lower() == want:
+            remember(got[0], k["host"], k.get("port", PORT), got[1], got[2])
+            return got[0], k["host"], k.get("port", PORT)
+    return scan(want).get(want)
+
+
+def targets(me="", mine=None, places=()):
+    """{lower name: (name as written, {lower assistant name, ...})}: every name a message can be
+    for, assistants' own names, their users and their locations, this one's ("" for this
+    Assistant) included."""
+    t = {}
+
+    def add(n, who):
+        t.setdefault(n.lower(), (n, set()))[1].add(who)
+    for k, v in known().items():
+        if k == me.lower():
+            continue
+        add(v["name"], k)
+        for u in (v.get("users") or []) + (v.get("places") or []):
+            add(u, k)
+    if me:
+        add(me, "")
+        for u in list(users.names() if mine is None else mine) + list(places or ()):
+            add(u, "")
+    return t
+
+
+def _skeleton(w):
+    return re.sub(r"(.)\1+", r"\1", re.sub(r"[aeiou]", "", _key(w)))
+
+
+def unjoin(text, names):
+    """"Telecosa, it's time to go." -> "La Casa, it's time to go.": Whisper sometimes runs "tell"
+    into the name after it. The first word (or two) must sound like "tell" and the name together,
+    down to the same consonants, so "telephone" isn't "tell everyone". None when it isn't one."""
+    words = re.findall(r"[\w']+", text or "")
+    for j in (1, 2):
+        if len(words) <= j:
+            break
+        w = "".join(words[:j])
+        if not _key(w).startswith("tel") or words[0].lower() in ("tell", "tells", "telling", "told"):
+            continue
+        for name in sorted(names, key=len, reverse=True):
+            want = "tel" + name.replace(" ", "")
+            if _skeleton(want) == _skeleton(w) and difflib.SequenceMatcher(None, _key(want), _key(w)).ratio() >= 0.7:
+                m = re.match(r"^\W*" + r"\W+".join([r"[\w']+"] * j) + r"(\W*.*)$", text, re.S)
+                return name + (m.group(1) if m else "")
+    return None
 
 
 def match_name(words, names):
@@ -162,12 +224,16 @@ def to_wav(pcm, rate):
     return out
 
 
-def send(host, port, sender, text, wav=None, timeout=15):
-    """Deliver a message; True when the other Assistant took it."""
+def send(host, port, sender, text, wav=None, timeout=15, to="", mine=None, places=()):
+    """Deliver a message; True when the other Assistant took it. to is the person it's for (when
+    it isn't for the Assistant itself); this one's users go with it, so the other learns them."""
     req = urllib.request.Request("http://%s:%d/api/message" % (_host(host), port), data=wav if wav else b"", method="POST",
                                  headers={"Content-Type": "audio/wav" if wav else "application/octet-stream",
                                           "X-From": urllib.parse.quote(sender or ""),
                                           "X-Port": str(PORT),
+                                          "X-To": urllib.parse.quote(to or ""),
+                                          "X-Users": urllib.parse.quote(json.dumps(users.names() if mine is None else mine)),
+                                          "X-Places": urllib.parse.quote(json.dumps(list(places or ()))),
                                           "X-Text": urllib.parse.quote(text or "")})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -191,53 +257,78 @@ def play_seconds(text, wav=None):
     return LEAD_SECONDS + body + MARGIN_SECONDS
 
 
-def tell(rest, sender, recording=None, words=None, on_sent=None):
-    """'tell <rest>': find the Assistant named at the start of rest and give it the message. rest is
-    the text after 'tell'; recording is (pcm, rate) of the whole request, words Whisper's
-    [(word, start, end)] for it (to cut the message out). Returns what to say."""
+def _and(names):
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def tell(rest, sender, recording=None, words=None, on_sent=None, mine=None, places=()):
+    """'tell <rest>': find who's named at the start of rest (an Assistant, or one of the users of
+    one or more Assistants) and give each of those Assistants the message. rest is the text after
+    'tell'; recording is (pcm, rate) of the whole request, words Whisper's [(word, start, end)] for
+    it (to cut the message out). mine is this Assistant's users (users.csv), places its locations.
+    Returns what to say."""
     toks = rest.split()
+    if len(toks) > 1 and toks[0].lower() in ("the", "in"):      # "tell the kids' rooms ..."
+        toks = toks[1:]
     plain = [t.strip(",.!?:;").lower() for t in toks]
-    names = {v["name"] for v in known().values()}
-    n, name = match_name(plain, names)
+    mine = users.names() if mine is None else mine
     online = None
-    if not name:
+
+    def pick():
+        t = targets(sender or "", mine, places)
+        n, name = match_name(plain, [v[0] for v in t.values()])
+        return n, name, (t[name.lower()][1] if name else set())
+    n, name, holders = pick()
+    # nobody known by that name, or only this one so far, or everyone: ask the home network
+    if not name or not (holders - {""}) or name.lower() in {d.lower() for d in users.DEFAULT[0]}:
         online = scan()
-        for v in online.values():
-            names.add(v[0])
-        n, name = match_name(plain, names)
+        n, name, holders = pick()
     if not name:
-        log("relay: no assistant called", " ".join(plain[:3]), "among", sorted(names))
+        log("relay: nobody called", " ".join(plain[:3]), "among", sorted(v[0] for v in targets(sender or "", mine, places).values()))
         return "I cannot find that assistant."
-    if name.lower() == (sender or "").lower():
+    others = sorted(holders - {""})
+    if not others:
         return "That's me."
     message = " ".join(toks[n:]).strip(" ,:")
     if not message:
         return "What's the message for %s? Say it all at once, like: tell %s dinner is ready." % (name, name)
-    hit = (online or {}).get(name.lower()) or find(name)
-    if not hit:
-        return "%s is offline." % name
-    name, host, port = hit
-    remember(name, host, port)
+    reg = known()
+    for_person = not (len(others) == 1 and others[0] == name.lower())
+    hits, offline = [], []
+    for k in others:
+        disp = reg.get(k, {}).get("name", k)
+        hit = (online or {}).get(k) or (None if online is not None else find(disp))
+        (hits.append(hit) if hit else offline.append(disp))
     wav = None
-    if recording and words:
+    if hits and recording and words:
         span = _message_start(words, message)
         if span is not None:
             pcm, rate = recording
             part = cut_at(pcm, rate, *span)
-            wav = Held(to_wav(part, rate), "the message to %s" % name)
+            wav = Held(to_wav(part, rate), "the message for %s" % name)
             wipe_bytes(part)
     secs = play_seconds(message, wav.buf if wav else None)
-    log("relay: to %s at %s: %r (%s)" % (name, host, message, "recording %d bytes" % len(wav) if wav else "text"))
+    sent, refused = [], []
     try:
-        ok = send(host, port, sender, message, wav.buf if wav else None)
+        for a, host, port in hits:
+            log("relay: for %s, to %s at %s: %r (%s)" % (name, a, host, message, "recording %d bytes" % len(wav) if wav else "text"))
+            if send(host, port, sender, message, wav.buf if wav else None, to=name if for_person else "", mine=mine, places=places):
+                sent.append(a)
+            else:
+                refused.append(a)
     finally:
         if wav is not None:
             wav.done()                  # sent (or not): wiped 15 s from now
-    if ok:
-        if on_sent is not None:
-            on_sent(secs)
-        return "Sent to %s." % name
-    return "%s didn't take the message." % name
+    if sent and on_sent is not None:
+        on_sent(secs)
+    say = []
+    if sent:
+        say.append("Sent to %s." % _and(sent))
+    if offline:
+        say.append("%s %s offline." % (_and(offline), "is" if len(offline) == 1 else "are"))
+    if refused:
+        say.append("%s didn't take the message." % _and(refused))
+    return " ".join(say)
 
 
 def _message_start(words, message):

@@ -25,6 +25,7 @@ DEFAULTS = {
     "chime": True,
     "snooze_minutes": 9,
     "theme": "auto",
+    "locations": [],            # where it is ("Lara's room", "Kids' rooms"): messages find it by them
     "weather_place": None,      # {name, short, lat, lon}: the town for the weather, set in Settings            # auto | light | dark
 }
 
