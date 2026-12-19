@@ -23,6 +23,10 @@ Shipped in bpss-assistant-voice-aru
   corpus of the University of Liverpool's Acoustics Research Unit (12 speakers of British English),
   Creative Commons Attribution 4.0. https://www.liverpool.ac.uk/architecture/research/acoustics-research-unit/speech-corpus/
   BPSS Assistant offers its reader 12 as "Arthur" and reader 01 as "Albert".
+  The voice was fine-tuned from Piper's hifi_tts_92 base model, trained on reader 92 (Cori Samuel)
+  of the Hi-Fi Multi-Speaker English TTS Dataset: E. Bakhturina, V. Lavrukhin, B. Ginsburg,
+  Y. Zhang, "Hi-Fi Multi-Speaker English TTS Dataset", Interspeech 2021. Creative Commons
+  Attribution 4.0. https://www.openslr.org/109/
 
 Shipped in bpss-assistant-voice-northern-english-male
 ---------------------------------------------------
