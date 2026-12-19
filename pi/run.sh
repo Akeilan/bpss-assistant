@@ -9,7 +9,7 @@ AUDIO_GID="$(ls -ln /dev/snd/controlC0 | awk '{print $4}')"   # BusyBox stat has
 TZ_NAME="$(sed -n 's/^TIMEZONE=//p' /storage/.cache/timezone 2>/dev/null)"
 docker rm -f bpss-assistant >/dev/null 2>&1 || true
 docker run -d --name bpss-assistant --restart unless-stopped \
-  --network host --device /dev/snd --group-add "$AUDIO_GID" \
+  --network host --ipc host --device /dev/snd --group-add "$AUDIO_GID" \
   -e TZ="${TZ_NAME:-UTC}" -e BPSS_ASSISTANT_DEBUG=1 \
   -v /storage/bpss-assistant:/data \
   bpss-assistant

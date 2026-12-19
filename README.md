@@ -121,7 +121,9 @@ sender hears "La Casa couldn't play it: its speaker is busy."
 
 On a Kodi box the receiver pauses Kodi and waits up to 15 seconds for the speaker. Kodi only lets
 go of it when its audio setting "Keep audio device alive" is Off (System → Audio), and then about
-10 seconds after pausing.
+10 seconds after pausing. Better: make the speaker a shared device once, so the Assistant gets it at
+once (`pi/kodi-shared-audio.sh`, run on the box after `pi/build.sh`: it installs
+`kodi-asound.conf` as `/storage/.config/asound.conf` and sets Kodi's output to it; Kodi restarts).
 
 ## Packages
 

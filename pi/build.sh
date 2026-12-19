@@ -10,7 +10,7 @@ MODELS="${2:-/usr/lib/bpss-assistant/models}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CTX="$(mktemp -d)"
 trap 'rm -rf "$CTX"' EXIT
-cp "$HERE/Dockerfile" "$HERE/asound.conf" "$HERE/run.sh" "$CTX/"
+cp "$HERE/Dockerfile" "$HERE/asound.conf" "$HERE/run.sh" "$HERE/kodi-asound.conf" "$HERE/kodi-shared-audio.sh" "$CTX/"
 mkdir -p "$CTX/stubs"
 cp -a "$HERE/../packaging/stubs/av" "$CTX/stubs/"
 tar -C "$HERE/../app" --exclude=__pycache__ -cf - bpss_assistant | tar -C "$CTX" -xf -
