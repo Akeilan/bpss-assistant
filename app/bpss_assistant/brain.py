@@ -128,6 +128,8 @@ class Brain:
             return music.shuffle(it["artist"], it.get("heard")), False
         if k == "music":
             ok = music.control(it["action"])
+            if ok == "stuck":
+                return "I couldn't skip that song.", False
             return ("" if ok else "Nothing's playing that I can control."), False
         if k == "stop":
             if self.alert:

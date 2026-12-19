@@ -53,9 +53,27 @@ SHUFFLE_JS = """(() => {
 CONTROL_JS = {
     "pause": "(() => { const v = document.querySelector('video'); if (v && !v.paused) { v.pause(); return 'paused'; } return 'already'; })()",
     "resume": "(() => { const v = document.querySelector('video'); if (v && v.paused) { v.play(); return 'playing'; } return v ? 'already' : 'none'; })()",
-    "next": "(() => { const b = document.querySelector('ytmusic-player-bar .next-button'); if (b) { b.click(); return 'next'; } return 'none'; })()",
-    "previous": "(() => { const b = document.querySelector('ytmusic-player-bar .previous-button'); if (b) { b.click(); return 'previous'; } return 'none'; })()",
+    "next": None,
+    "previous": None,
 }
+
+# Next / Previous: the bar's own button by its class, else by its label. YouTube Music serves two
+# players: the old ytmusic-player-bar, and (on some page loads, Dec 2026) a new one whose controls are
+# ytmusic-wiz-player-controls, with plain labelled buttons and no ytmusic-player-bar at all; only
+# looking in the old bar left "next" silently doing nothing there. When no button is found, the
+# answer lists the controls' buttons, so the log shows what the page had instead.
+_BAR_BUTTON_JS = """(() => {
+  const bar = document.querySelector('ytmusic-player-bar') || document.querySelector('ytmusic-wiz-player-controls') ||
+    document.querySelector('ytmusic-miniplayer');
+  if (!bar) return 'none: no player controls';
+  const label = e => e.getAttribute('aria-label') || e.getAttribute('title') || '';
+  const b = bar.querySelector('.%(cls)s-button') ||
+    [...bar.querySelectorAll('button, yt-icon-button, [role=button]')].find(e => /^(%(words)s)\\b/i.test(label(e)));
+  if (b) { b.click(); return '%(name)s'; }
+  return 'none: ' + [...bar.querySelectorAll('button')].map(label).filter(Boolean).join(' | ');
+})()"""
+CONTROL_JS["next"] = _BAR_BUTTON_JS % {"cls": "next", "words": "next|volgende", "name": "next"}
+CONTROL_JS["previous"] = _BAR_BUTTON_JS % {"cls": "previous", "words": "previous|vorige", "name": "previous"}
 
 
 def call(fn, *a, timeout=8.0):
@@ -249,7 +267,11 @@ class Player:
         """pause / resume / next / previous. True when the frame took it."""
         if not self.is_open() or not self.status.get("has"):
             return False
-        self._js(CONTROL_JS[action], lambda out: GLib.timeout_add(400, lambda: (self._refresh(), False)[1]))
+        def done(out):
+            from .hearing import log
+            log("music frame:", action, "->", out)
+            GLib.timeout_add(400, lambda: (self._refresh(), False)[1])
+        self._js(CONTROL_JS[action], done)
         if action == "pause":
             self.want_play = 0                  # you paused it: it stays paused
         if action in ("pause", "resume"):

@@ -144,10 +144,55 @@ def shuffle(artist, heard=None):
 
 
 def control(action):
-    """pause / resume / next / previous in the music frame. True when it took it."""
+    """pause / resume / next / previous in the music frame. True when it took it; for next,
+    "stuck" when the frame had a song but wouldn't move off it."""
     if BACKEND is not None:
         return BACKEND.control(action)
-    return bool(PLAYER is not None and P.call(PLAYER.control, action))
+    if PLAYER is None:
+        return False
+    if action == "next":
+        return _next()
+    ok = bool(P.call(PLAYER.control, action))
+    if ok and action == "previous":
+        _keep_playing()
+    return ok
+
+
+SKIP_WAIT = 3.0         # s for the frame to show a new song after Next is pressed
+SKIP_TRIES = 2
+
+
+def _log(*a):
+    from .hearing import log
+    log(*a)
+
+
+def _next():
+    """Next, checked: the frame's song must change (pressed again if it didn't), then the new song
+    plays, since the music was paused while Jeeves listened. A press the page took without moving on
+    used to leave the old song paused, with nothing said."""
+    old = (P.call(PLAYER.now) or {}).get("vid")
+    if not old:
+        return False
+    for n in range(1, SKIP_TRIES + 1):
+        if not P.call(PLAYER.control, "next"):
+            return False
+        st = _wait_for(lambda s: s.get("vid") and s.get("vid") != old, SKIP_WAIT)
+        if st:
+            _log("next: %s -> %s after press %d" % (old, st.get("vid"), n))
+            _keep_playing()
+            return True
+        _log("next: still on %s after press %d" % (old, n))
+    P.call(PLAYER.control, "resume")        # couldn't skip: the song goes on, rather than staying paused
+    return "stuck"
+
+
+def _keep_playing(secs=3.0):
+    """After next / previous: the song plays (pressed again if the page left it paused)."""
+    if _wait_for(lambda s: s.get("playing"), secs):
+        return
+    _log("music: not playing after the skip; pressing play")
+    P.call(PLAYER.control, "resume")
 
 
 def _video_paused(timeout=1.0):
