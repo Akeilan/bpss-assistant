@@ -491,7 +491,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 port = relay.PORT
             relay.remember(sender, host, port, listed("X-Users"), listed("X-Places"))
-        self.app.receive(sender, text, wav, to)
+        if self.app.receive(sender, text, wav, to) is False:
+            return self._send(503, b'{"busy": true}', "application/json")     # its speaker is taken
         return self._send(200, b'{"ok": true}', "application/json")
 
     def _save_settings(self, f):

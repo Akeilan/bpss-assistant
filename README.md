@@ -114,6 +114,15 @@ users, "tell the kids' rooms …" to every one in that location, "tell everyone 
 (never back to the sender), and the receiver says "Message for Dad from Jeeves". If Whisper runs
 "tell" into the name ("Telecosa"), it's still taken as "tell La Casa".
 
+"Announce everywhere …", "announce to the kids' rooms …" or just "announce …" (every Assistant)
+work the same way. Replies name who it was for ("Sent to everyone.", "Announced everywhere."), and
+"sent" means played: the receiver takes a message only once it has its speaker, otherwise the
+sender hears "La Casa couldn't play it: its speaker is busy."
+
+On a Kodi box the receiver pauses Kodi and waits up to 15 seconds for the speaker. Kodi only lets
+go of it when its audio setting "Keep audio device alive" is Off (System → Audio), and then about
+10 seconds after pausing.
+
 ## Packages
 
 `./build-deb.sh OUTDIR` builds `bpss-assistant`; `./build-deb.sh OUTDIR data` also builds the

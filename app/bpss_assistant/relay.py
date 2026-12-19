@@ -29,6 +29,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 
 from . import data_dir, users
@@ -224,9 +225,10 @@ def to_wav(pcm, rate):
     return out
 
 
-def send(host, port, sender, text, wav=None, timeout=15, to="", mine=None, places=()):
-    """Deliver a message; True when the other Assistant took it. to is the person it's for (when
-    it isn't for the Assistant itself); this one's users go with it, so the other learns them."""
+def send(host, port, sender, text, wav=None, timeout=35, to="", mine=None, places=()):
+    """Deliver a message: "ok" when the other Assistant is playing it, "busy" when it couldn't get
+    its speaker, "failed" otherwise. to is the person or place it's for (when it isn't for the
+    Assistant itself); this one's users and locations go with it, so the other learns them."""
     req = urllib.request.Request("http://%s:%d/api/message" % (_host(host), port), data=wav if wav else b"", method="POST",
                                  headers={"Content-Type": "audio/wav" if wav else "application/octet-stream",
                                           "X-From": urllib.parse.quote(sender or ""),
@@ -237,10 +239,13 @@ def send(host, port, sender, text, wav=None, timeout=15, to="", mine=None, place
                                           "X-Text": urllib.parse.quote(text or "")})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status == 200
+            return "ok" if r.status == 200 else "failed"
+    except urllib.error.HTTPError as e:
+        log("relay: sending to", host, "refused:", e.code)
+        return "busy" if e.code == 503 else "failed"
     except OSError as e:
         log("relay: sending to", host, "failed:", e)
-        return False
+        return "failed"
 
 
 # how long the other Assistant takes to play a message, after it has taken it: it pauses Kodi,
@@ -261,11 +266,12 @@ def _and(names):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def tell(rest, sender, recording=None, words=None, on_sent=None, mine=None, places=()):
+def tell(rest, sender, recording=None, words=None, on_sent=None, mine=None, places=(), announce=False):
     """'tell <rest>': find who's named at the start of rest (an Assistant, or one of the users of
     one or more Assistants) and give each of those Assistants the message. rest is the text after
     'tell'; recording is (pcm, rate) of the whole request, words Whisper's [(word, start, end)] for
     it (to cut the message out). mine is this Assistant's users (users.csv), places its locations.
+    announce: "announce ..." with no one named at the start goes everywhere (every Assistant found).
     Returns what to say."""
     toks = rest.split()
     if len(toks) > 1 and toks[0].lower() in ("the", "in"):      # "tell the kids' rooms ..."
@@ -279,8 +285,17 @@ def tell(rest, sender, recording=None, words=None, on_sent=None, mine=None, plac
         n, name = match_name(plain, [v[0] for v in t.values()])
         return n, name, (t[name.lower()][1] if name else set())
     n, name, holders = pick()
+    everywhere = False
+    if announce and not name:
+        online = scan()
+        n, name, holders = pick()
+        if not name:                    # "announce dinner's ready": to every Assistant there is
+            everywhere = True
+            n, name = 0, "everywhere"
+            holders = set(online) - {(sender or "").lower()}
     # nobody known by that name, or only this one so far, or everyone: ask the home network
-    if not name or not (holders - {""}) or name.lower() in {d.lower() for d in users.DEFAULT[0]}:
+    if not everywhere and online is None and (not name or not (holders - {""})
+                                              or name.lower() in {d.lower() for d in users.DEFAULT[0]}):
         online = scan()
         n, name, holders = pick()
     if not name:
@@ -288,9 +303,11 @@ def tell(rest, sender, recording=None, words=None, on_sent=None, mine=None, plac
         return "I cannot find that assistant."
     others = sorted(holders - {""})
     if not others:
-        return "That's me."
+        return "I can't find any other assistant." if everywhere else "That's me."
     message = " ".join(toks[n:]).strip(" ,:")
     if not message:
+        if announce:
+            return "What's the announcement? Say it all at once, like: announce everywhere, dinner is ready."
         return "What's the message for %s? Say it all at once, like: tell %s dinner is ready." % (name, name)
     reg = known()
     for_person = not (len(others) == 1 and others[0] == name.lower())
@@ -308,22 +325,37 @@ def tell(rest, sender, recording=None, words=None, on_sent=None, mine=None, plac
             wav = Held(to_wav(part, rate), "the message for %s" % name)
             wipe_bytes(part)
     secs = play_seconds(message, wav.buf if wav else None)
-    sent, refused = [], []
+    outcome = {}
+
+    def one(hit):
+        a, host, port = hit
+        log("relay: for %s, to %s at %s: %r (%s)" % (name, a, host, message, "recording %d bytes" % len(wav) if wav else "text"))
+        outcome[a] = send(host, port, sender, message, wav.buf if wav else None,
+                          to=name if for_person else "", mine=mine, places=places)
     try:
-        for a, host, port in hits:
-            log("relay: for %s, to %s at %s: %r (%s)" % (name, a, host, message, "recording %d bytes" % len(wav) if wav else "text"))
-            if send(host, port, sender, message, wav.buf if wav else None, to=name if for_person else "", mine=mine, places=places):
-                sent.append(a)
-            else:
-                refused.append(a)
+        threads = [threading.Thread(target=one, args=(h,), daemon=True) for h in hits]    # all at once
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
     finally:
         if wav is not None:
             wav.done()                  # sent (or not): wiped 15 s from now
+    sent = sorted(a for a, r in outcome.items() if r == "ok")
+    busy = sorted(a for a, r in outcome.items() if r == "busy")
+    refused = sorted(a for a, r in outcome.items() if r == "failed")
     if sent and on_sent is not None:
         on_sent(secs)
     say = []
     if sent:
-        say.append("Sent to %s." % _and(sent))
+        # named by who it was for: "Sent to everyone." covers however many Assistants that is
+        if for_person:
+            what = ("to " if announce and name.lower() != "everywhere" else "") + name
+        else:
+            what = ("on " if announce else "") + _and(sent)
+        say.append("%s %s." % ("Announced" if announce else "Sent to", what))
+    if busy:
+        say.append("%s couldn't play it: %s speaker is busy." % (_and(busy), "its" if len(busy) == 1 else "their"))
     if offline:
         say.append("%s %s offline." % (_and(offline), "is" if len(offline) == 1 else "are"))
     if refused:

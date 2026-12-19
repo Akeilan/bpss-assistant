@@ -64,6 +64,7 @@ class AssistantApp(Gtk.Application):
             self.ears = hearing.Ears(self.settings, on_state=self._on_state,
                                      on_request=self._request, on_stopword=lambda w: idle(self._stopword, w),
                                      on_level=self._level)
+            self.ears.hint_names = self.message_names
             self.ears.start()
             GLib.timeout_add(1000, self._tick)
             self.bubble = __import__("bpss_assistant.window", fromlist=["Bubble"]).Bubble(self)
@@ -374,6 +375,16 @@ class AssistantApp(Gtk.Application):
         from .hearing import log as _log
         _log("own name ignored for %.1fs while the message plays" % seconds)
 
+    def message_names(self):
+        """Every name a message can go to (Assistants, their users and locations): Whisper is told
+        them, so "announce everywhere" isn't heard as "now it's everywhere"."""
+        from . import relay
+        me = (self.settings.get("name") or "").strip()
+        try:
+            return [v[0] for v in relay.targets(me, users.names(), users.places(self.settings)).values()]
+        except Exception:       # noqa: BLE001
+            return []
+
     def unjoin_tell(self, text):
         """"Telecosa, it's time to go." (tell run into the name): the request with the name as a
         message target, or None."""
@@ -382,7 +393,7 @@ class AssistantApp(Gtk.Application):
         names = [v[0] for v in relay.targets(me, users.names(), users.places(self.settings)).values()]
         return relay.unjoin(text, names)
 
-    def tell(self, rest):
+    def tell(self, rest, announce=False):
         """'tell <name> <message>' (on the listener's thread): the message goes to that Assistant,
         in the speaker's own voice when it was said aloud. The request's audio is wiped 15 seconds
         after the message is sent (held.py)."""
@@ -399,7 +410,7 @@ class AssistantApp(Gtk.Application):
             return relay.tell(rest, (self.settings.get("name") or "").strip(),
                               (held.buf, RATE) if held is not None and len(held) else None, words,
                               on_sent=self._deaf_while_played, mine=users.names(),
-                              places=users.places(self.settings))
+                              places=users.places(self.settings), announce=announce)
         finally:
             if held is not None:
                 held.done()

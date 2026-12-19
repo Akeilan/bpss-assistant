@@ -118,6 +118,10 @@ class Brain:
             if self.on_tell is None:
                 return "I can't pass on messages from here.", False
             return self.on_tell(it["rest"]), False
+        if k == "announce":
+            if self.on_tell is None:
+                return "I can't make announcements from here.", False
+            return self.on_tell(it["rest"], announce=True), False
         if k == "thanks":
             return "You're welcome.", False
         if k == "shuffle":

@@ -37,6 +37,7 @@ check("saved and read back", users.load() == [["Ron", "Dad"], ["everyone", "ever
 
 # ---- two Assistants in the house
 inbox = {}
+busy = set()
 
 
 def stand_in(name, who, places):
@@ -54,6 +55,12 @@ def stand_in(name, who, places):
         def do_POST(self):
             n = int(self.headers.get("Content-Length") or 0)
             self.rfile.read(n)
+            if name in busy:                    # its speaker is taken: it says so, takes nothing
+                self.send_response(503)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
             q = lambda h: urllib.parse.unquote(self.headers.get(h) or "")   # noqa: E731
             inbox.setdefault(name, []).append({"from": q("X-From"), "text": q("X-Text"), "to": q("X-To"),
                                                "users": json.loads(q("X-Users") or "null"),
@@ -87,26 +94,43 @@ relay.scan = fake_scan
 MINE, PLACES = ["Ron", "Dad", "everyone", "everywhere"], ["Office"]
 
 
-def tell(text):
+def tell(text, announce=False):
     inbox.clear()
-    return relay.tell(text, "Jeeves", mine=MINE, places=PLACES)
+    return relay.tell(text, "Jeeves", mine=MINE, places=PLACES, announce=announce)
 
 
 r = tell("Lara, dinner is ready")
-check("for a person: found by asking the network", r == "Sent to La Casa." and list(inbox) == ["La Casa"], repr(r))
+check("for a person: found by asking the network, named by the person", r == "Sent to Lara." and list(inbox) == ["La Casa"], repr(r))
 check("the receiver hears who it's for", inbox.get("La Casa", [{}])[0].get("to") == "Lara")
 check("the sender's names go with it", inbox["La Casa"][0]["users"] == MINE and inbox["La Casa"][0]["places"] == PLACES)
 check("users and locations remembered", relay.known()["kitchen"]["places"] == ["Kitchen", "Kids' rooms"])
 r = tell("the kids' rooms, bedtime in five minutes")
-check("a place two Assistants share: both", r == "Sent to Kitchen and La Casa." and sorted(inbox) == ["Kitchen", "La Casa"], repr(r))
+check("a place two Assistants share: both, named by the place", r == "Sent to Kids' rooms." and sorted(inbox) == ["Kitchen", "La Casa"], repr(r))
 r = tell("kids rooms bedtime")
 check("as Whisper may write it", sorted(inbox) == ["Kitchen", "La Casa"], repr(r))
 r = tell("La Casa, hello")
 check("an Assistant by its own name: no 'for'", r == "Sent to La Casa." and inbox["La Casa"][0]["to"] == "", repr(r))
 r = tell("Mum the kettle's on")
-check("another person", r == "Sent to Kitchen." and list(inbox) == ["Kitchen"], repr(r))
+check("another person", r == "Sent to Mum." and list(inbox) == ["Kitchen"], repr(r))
 r = tell("everyone, we're leaving")
-check("everyone: every Assistant, not this one", r == "Sent to Kitchen and La Casa.", repr(r))
+check("everyone: every Assistant, not this one", r == "Sent to everyone." and sorted(inbox) == ["Kitchen", "La Casa"], repr(r))
+r = tell("everywhere, time for bed", announce=True)
+check("announce everywhere", r == "Announced everywhere." and sorted(inbox) == ["Kitchen", "La Casa"], repr(r))
+r = tell("the kids' rooms, lights out", announce=True)
+check("announce to a place", r == "Announced to Kids' rooms." and sorted(inbox) == ["Kitchen", "La Casa"], repr(r))
+r = tell("dinner is ready", announce=True)
+check("announce, nobody named: every Assistant", r == "Announced everywhere." and sorted(inbox) == ["Kitchen", "La Casa"]
+      and inbox["Kitchen"][0]["text"] == "dinner is ready", repr(r))
+r = tell("", announce=True)
+check("announce, no words: asks", r.startswith("What's the announcement?"), repr(r))
+r = tell("La Casa, hello", announce=True)
+check("announce on one Assistant by its name", r == "Announced on La Casa.", repr(r))
+busy.add("La Casa")
+r = tell("everyone, we're leaving")
+check("one's speaker busy: not counted as sent", r == "Sent to everyone. La Casa couldn't play it: its speaker is busy.", repr(r))
+r = tell("Lara, dinner")
+check("the only one busy: no 'sent'", r == "La Casa couldn't play it: its speaker is busy.", repr(r))
+busy.clear()
 r = tell("Dad dinner is ready")
 check("this one's own user: that's me", r == "That's me.", repr(r))
 r = tell("Office hello")
@@ -120,7 +144,7 @@ del live["kitchen"]
 kitchen.shutdown()
 kitchen.server_close()
 r = tell("everyone, we're leaving")
-check("one gone: sent to the rest, the other offline", r == "Sent to La Casa. Kitchen is offline.", repr(r))
+check("one gone: sent to the rest, the other offline", r == "Sent to everyone. Kitchen is offline.", repr(r))
 r = tell("Mum the kettle's on")
 check("only one with that person, and gone: offline", r == "Kitchen is offline.", repr(r))
 
@@ -147,10 +171,21 @@ s = store.Settings()
 s.update(name="Jeeves")
 b = brain.Brain(s, store.Items(), Mute(), on_alert=lambda a, on: None)
 passed = []
-b.on_tell = lambda rest: passed.append(rest) or "Sent."
+b.on_tell = lambda rest, announce=False: passed.append((rest, announce)) or "Sent."
 b.unjoin_tell = lambda text: relay.unjoin(text, names)
 r = b.handle("Telecosa, it's time to go.")
-check("the brain passes it on", passed == ["La Casa, it's time to go."], repr((r, passed)))
+check("the brain passes it on", passed == [("La Casa, it's time to go.", False)], repr((r, passed)))
+passed.clear()
+r = b.handle("Jeeves, announce everywhere, go to bed.")
+check("announce reaches the relay as one", passed == [("everywhere, go to bed.", True)], repr((r, passed)))
+for heard, want in (("Announced to the kids' rooms, lights out.", "the kids' rooms, lights out."),
+                    ("Make an announcement: dinner is ready.", "dinner is ready.")):
+    passed.clear()
+    b.handle(heard)
+    check("announce as %r" % heard, passed == [(want, True)], repr(passed))
+passed.clear()
+r = b.handle("What was announced today?")
+check("not every 'announced' is one", passed == [], repr((r, passed)))
 r = b.handle("Telephone the plumber about the sink.")
 check("and still says sorry to the rest", "can't help" in str(r), repr(r))
 

@@ -16,6 +16,8 @@ import traceback
 from . import VERSION, brain, hearing, music, speech, store, users
 from .hearing import log
 
+SPEAKER_WAIT = 15.0     # how long a message waits for the speaker after Kodi pauses (Kodi let go 10.4 s after a pause)
+
 
 class Headless:
     def __init__(self):
@@ -43,6 +45,7 @@ class Headless:
         self.speaker.warm()
         self.ears = hearing.Ears(self.settings, on_state=self._on_state, on_request=self._request,
                                  on_stopword=self._stopword)
+        self.ears.hint_names = self.message_names
         self.ears.start()
         from . import web
         self.web = web.serve(self, port)
@@ -148,6 +151,16 @@ class Headless:
         from .hearing import log as _log
         _log("own name ignored for %.1fs while the message plays" % seconds)
 
+    def message_names(self):
+        """Every name a message can go to (Assistants, their users and locations): Whisper is told
+        them, so "announce everywhere" isn't heard as "now it's everywhere"."""
+        from . import relay
+        me = (self.settings.get("name") or "").strip()
+        try:
+            return [v[0] for v in relay.targets(me, users.names(), users.places(self.settings)).values()]
+        except Exception:       # noqa: BLE001
+            return []
+
     def unjoin_tell(self, text):
         """"Telecosa, it's time to go." (tell run into the name): the request with the name as a
         message target, or None."""
@@ -156,7 +169,7 @@ class Headless:
         names = [v[0] for v in relay.targets(me, users.names(), users.places(self.settings)).values()]
         return relay.unjoin(text, names)
 
-    def tell(self, rest):
+    def tell(self, rest, announce=False):
         """'tell <name> <message>' (on the listener's thread): the message goes to that Assistant,
         in the speaker's own voice when it was said aloud. The request's audio is wiped 15 seconds
         after the message is sent (held.py)."""
@@ -173,7 +186,7 @@ class Headless:
             return relay.tell(rest, (self.settings.get("name") or "").strip(),
                               (held.buf, RATE) if held is not None and len(held) else None, words,
                               on_sent=self._deaf_while_played, mine=users.names(),
-                              places=users.places(self.settings))
+                              places=users.places(self.settings), announce=announce)
         finally:
             if held is not None:
                 held.done()
@@ -182,10 +195,43 @@ class Headless:
         """A message from another Assistant: Kodi pauses, a chime, "Message from <sender>", then the
         sender's own recording (or the words, in this Assistant's voice), and Kodi goes on. wav is a
         held.Held: wiped 15 seconds after it has played. to: the person or place it's for, when the
-        sender named one ("Message for Dad from Jeeves.")."""
-        threading.Thread(target=self._play_message, args=(sender, text, wav, to), daemon=True, name="message").start()
+        sender named one ("Message for Dad from Jeeves.").
+        Returns once it knows whether it can play it: True when the speaker is its own, False when
+        it can't get it (something else holds it), so the sender isn't told it was delivered."""
+        result = {"ok": None}
+        started = threading.Event()
+        threading.Thread(target=self._play_message, args=(sender, text, wav, to, result, started),
+                         daemon=True, name="message").start()
+        started.wait(SPEAKER_WAIT + 8)
+        return result["ok"] is not False        # still queued behind another message: taken
 
-    def _play_message(self, sender, text, wav, to=""):
+    def _speaker_free(self, wait):
+        """Whether the speaker can be opened, trying for up to wait seconds (Kodi lets go of it a
+        moment after it pauses, when its audio is set to). Only asked of ALSA's aplay: a sound
+        server shares the speaker anyway."""
+        import shutil
+        import subprocess
+        if not shutil.which("aplay") or shutil.which("pw-play") or shutil.which("paplay"):
+            return True
+        dev = self.settings.get("speaker") or "default"
+        end = time.time() + wait
+        while True:
+            try:
+                r = subprocess.run(["aplay", "-q", "-D", dev, "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"],
+                                   input=bytes(3200), capture_output=True, timeout=5)
+                if r.returncode == 0:
+                    return True
+                why = r.stderr.decode(errors="replace").strip()
+            except (OSError, subprocess.TimeoutExpired) as e:
+                why = str(e)
+            if time.time() >= end:
+                log("speaker not free after %.0fs: %s" % (wait, why))
+                return False
+            time.sleep(0.5)
+
+    def _play_message(self, sender, text, wav, to="", result=None, started=None):
+        result = {} if result is None else result
+        started = threading.Event() if started is None else started
         with self._message_lock:
             log("message from %r%s: %r (%s)" % (sender, " for %r" % to if to else "", text,
                                                  "recording %d bytes" % len(wav) if wav else "text"))
@@ -193,6 +239,17 @@ class Headless:
             self.heard.insert(0, (time.time(), head, text))
             del self.heard[8:]
             paused = music.pause_if_playing()
+            if not self._speaker_free(SPEAKER_WAIT):
+                result["ok"] = False
+                started.set()
+                self.heard[0] = (self.heard[0][0], head + " (couldn't play: the speaker was busy)", text)
+                if wav is not None:
+                    wav.done()
+                if paused:
+                    music.resume(True)
+                return
+            result["ok"] = True
+            started.set()
             if self.ears:
                 self.ears.speaking = True
             try:

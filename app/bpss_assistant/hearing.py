@@ -177,6 +177,7 @@ class Ears(threading.Thread):
         self.teach = None           # a list collecting free-form hearings while the name is taught
         self.listen_now = False     # take a request without the name (after it asked a question)
         self.last_audio = None      # the request being answered (held.Held): a message is cut from it
+        self.hint_names = None      # set by the app: names messages go to, for Whisper's hint
         self.deaf_until = 0.0       # its own name is ignored until then (relay.py: a message it sent is playing)
 
     # ---- models
@@ -494,8 +495,20 @@ class Ears(threading.Thread):
         a = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
         segs, _info = self.whisper.transcribe(
             a, language="en", beam_size=5, vad_filter=False, condition_on_previous_text=False,
-            initial_prompt="Set a timer for 10 minutes. Remind me at 7 pm to take the bins out. Play a song.")
+            initial_prompt=self.prompt())
         return " ".join(s.text.strip() for s in segs).strip()
+
+    def prompt(self):
+        """Whisper's hint: what requests look like, and the names messages go to."""
+        p = ("Set a timer for 10 minutes. Remind me at 7 pm to take the bins out. Play a song. "
+             "Tell everyone dinner is ready. Announce everywhere, time for bed.")
+        try:
+            names = [n for n in (self.hint_names() if self.hint_names else []) if n.lower() not in ("everyone", "everywhere")]
+        except Exception:       # noqa: BLE001
+            names = []
+        if names:
+            p += " Messages for: %s." % ", ".join(names[:24])
+        return p
 
     def words(self, pcm):
         """Whisper's words with their times in the recording: [(word, start s, end s)]."""

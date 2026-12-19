@@ -24,6 +24,8 @@ def _strip(t, span):
     return (t[:span[0]] + " " + t[span[1]:]).strip()
 
 
+# "announce everywhere, time for bed", "announce to the kids' rooms ...", "announce dinner's ready"
+ANNOUNCE = re.compile(r"^\W*(?:(?:please|can you|could you|would you)\W+)?(?:make\W+an?\W+)?announce(?:d|ment)?\b\W*(?:(?:to|in|on)\W+)?(.*)$", re.I | re.S)
 # "tell La Casa dinner is ready" (not "tell me the time")
 TELL = re.compile(r"^\W*(?:(?:please|can you|could you|would you)\W+)?tell\W+(?!(?:me|us|you|the time)\b)(\w.*)$", re.I | re.S)
 
@@ -62,6 +64,9 @@ def _parse(text, now, name=""):
     m = TELL.match(bare)                # a message for another Assistant: its words are its own
     if m:
         return {"kind": "tell", "rest": m.group(1).strip(), "heard": text}
+    m = ANNOUNCE.match(bare)            # the same, to a place or everywhere
+    if m:
+        return {"kind": "announce", "rest": m.group(1).strip(), "heard": text}
     sp = _spell(text) or calc.parse(bare)
     if sp:
         sp["heard"] = text
