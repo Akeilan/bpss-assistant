@@ -144,22 +144,21 @@ def shuffle(artist, heard=None):
 
 
 def control(action):
-    """pause / resume / next / previous in the music frame. True when it took it; for next,
-    "stuck" when the frame had a song but wouldn't move off it."""
+    """pause / resume / next / previous in the music frame. True when it took it; for next and
+    previous, "stuck" when the frame had a song but wouldn't move off it."""
     if BACKEND is not None:
         return BACKEND.control(action)
     if PLAYER is None:
         return False
-    if action == "next":
-        return _next()
-    ok = bool(P.call(PLAYER.control, action))
-    if ok and action == "previous":
-        _keep_playing()
-    return ok
+    if action in ("next", "previous"):
+        return _skip(action)
+    return bool(P.call(PLAYER.control, action))
 
 
-SKIP_WAIT = 3.0         # s for the frame to show a new song after Next is pressed
-SKIP_TRIES = 2
+# s for the frame to show a new song after each press. YouTube Music's Previous restarts the song
+# when it's a few seconds in and only goes back a song from its start, so a first Previous that just
+# restarted it is waited for briefly, then pressed again.
+SKIP_WAITS = {"next": (3.0, 3.0), "previous": (1.5, 3.0)}
 
 
 def _log(*a):
@@ -167,23 +166,26 @@ def _log(*a):
     log(*a)
 
 
-def _next():
-    """Next, checked: the frame's song must change (pressed again if it didn't), then the new song
-    plays, since the music was paused while Jeeves listened. A press the page took without moving on
-    used to leave the old song paused, with nothing said."""
+def _skip(action):
+    """Next / previous, checked: the frame's song must change (pressed again if it didn't), then the
+    song plays at once, since the music was paused while Jeeves listened. A press the page took
+    without moving on used to leave the song paused, with nothing said; Previous used to restart
+    the song instead of going back."""
     old = (P.call(PLAYER.now) or {}).get("vid")
     if not old:
         return False
-    for n in range(1, SKIP_TRIES + 1):
-        if not P.call(PLAYER.control, "next"):
+    for n, wait in enumerate(SKIP_WAITS[action], 1):
+        if not P.call(PLAYER.control, action):
             return False
-        st = _wait_for(lambda s: s.get("vid") and s.get("vid") != old, SKIP_WAIT)
+        st = _wait_for(lambda s: s.get("vid") and s.get("vid") != old, wait)
         if st:
-            _log("next: %s -> %s after press %d" % (old, st.get("vid"), n))
+            _log("%s: %s -> %s after press %d" % (action, old, st.get("vid"), n))
+            if not st.get("playing"):
+                P.call(PLAYER.control, "resume")
             _keep_playing()
             return True
-        _log("next: still on %s after press %d" % (old, n))
-    P.call(PLAYER.control, "resume")        # couldn't skip: the song goes on, rather than staying paused
+        _log("%s: still on %s after press %d" % (action, old, n))
+    P.call(PLAYER.control, "resume")        # couldn't move: the song goes on, rather than staying paused
     return "stuck"
 
 

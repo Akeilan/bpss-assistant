@@ -129,7 +129,8 @@ class Brain:
         if k == "music":
             ok = music.control(it["action"])
             if ok == "stuck":
-                return "I couldn't skip that song.", False
+                return ("There's no song before this one." if it["action"] == "previous"
+                        else "I couldn't skip that song."), False
             return ("" if ok else "Nothing's playing that I can control."), False
         if k == "stop":
             if self.alert:

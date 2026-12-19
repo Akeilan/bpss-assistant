@@ -96,9 +96,9 @@ def script():
     xid = P.call(lambda: app.player.win.get_window().get_xid())
     subprocess.run(["xdotool", "windowunmap", str(xid)], capture_output=True)
     time.sleep(2)
-    def ask(label):
+    def ask(label, said="Next song."):
         app._on_state("command")
-        r = app.brain.handle("Next song.")
+        r = app.brain.handle(said)
         app._unpause()
         time.sleep(1)
         st = status()
@@ -120,10 +120,21 @@ def script():
     before = status()
     print("strip:", js("(() => { const b = document.querySelector('ytmusic-player-bar .next-button'); if (!b) return 'no classic bar'; b.classList.remove('next-button'); return 'stripped'; })()"), flush=True)
     r, st = ask("[label only]")
-    print("previous:", music.control("previous"), flush=True)
-    time.sleep(2)
-    print("after previous:", status(), flush=True)
     check(r == "" and st["vid"] != before["vid"] and st["playing"], "next found by its label", (r, st))
+
+    # "previous song" well into a song goes back a song (YouTube Music's own button only restarts it)
+    back_to = before["vid"]
+    wait_for(lambda: (app.player.now() or {}).get("time", 0) > 8, 30)
+    r, st = ask("[previous]", "Previous song.")
+    check(r == "" and st["vid"] == back_to and st["playing"], "previous goes back a song and plays", (r, st))
+
+    # on the first song there's nothing before it: said, and the song goes on
+    music.play("for what it's worth buffalo springfield")
+    wait_for(lambda: (app.player.now() or {}).get("time", 0) > 6 and not (app.player.now() or {}).get("ad"), 90)
+    first = status()
+    r, st = ask("[first song]", "Previous song.")
+    check(r == "There's no song before this one." and st["vid"] == first["vid"] and st["playing"],
+          "previous on the first song is said, and it plays on", (r, st))
     print("%d failed" % len(fails), flush=True)
     GLib.idle_add(app.quit_all)
 
