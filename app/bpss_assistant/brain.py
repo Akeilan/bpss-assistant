@@ -315,7 +315,7 @@ class Brain:
             return
         now = self.now()
         ts = now.timestamp()
-        due = [i for i in self.items.of("timer", "remind", "every", "schedule") if i["due"] and i["due"] <= ts]
+        due = [i for i in self.items.of("timer", "remind", "every", "schedule", ringing=True) if i["due"] and i["due"] <= ts]
         if not due:
             return
         it = due[0]
@@ -334,10 +334,10 @@ class Brain:
             if it.get("until") and nxt > it["until"]:
                 self.items.remove([it["id"]])
             else:
-                self.items.update(it["id"], due=nxt)
+                self.items.update(it["id"], due=nxt, ringing=None)
         elif it["kind"] == "schedule":
             n = store.next_scheduled(it["rule"], now)
-            self.items.update(it["id"], due=n.timestamp() if n else None)
+            self.items.update(it["id"], due=n.timestamp() if n else None, ringing=None)
         else:
             self.items.remove([it["id"]])
 
@@ -355,7 +355,9 @@ class Brain:
             if late:
                 text = "You missed a reminder while the computer was off: %s." % (label or "a reminder")
             repeat = 1 if late else 2
-        self._advance(it, now)
+        # It stays in the saved list while it rings (moved on or removed only when it stops, in _end):
+        # if the Assistant crashes mid-alert, it goes off again when the Assistant starts.
+        self.items.update(it["id"], ringing=now.timestamp())
         a = Alert(it, text, repeat)
         self.alert = a
         self.on_alert(a, True)
@@ -379,6 +381,9 @@ class Brain:
     def _end(self, a):
         a.done.set()
         if self.alert is a:
+            with self.items.lock:
+                if any(i["id"] == a.item["id"] for i in self.items.items):   # (not if it was cancelled)
+                    self._advance(a.item, self.now())
             self.alert = None
             self.on_alert(a, False)
 
@@ -394,8 +399,9 @@ class Brain:
         if not a:
             return ""
         seconds = seconds or 60 * float(self.settings.get("snooze_minutes", 9))
-        self.stop_alert()
         it = a.item
         label = it.get("label") if it["kind"] != "timer" else ("%s timer" % it["label"] if it.get("label") else "timer")
+        # the snoozed one is saved before the ringing one goes, so a crash in between loses neither
         self.items.add("remind", label, self.now().timestamp() + seconds, alarm=bool(it.get("alarm")), snoozed=True)
+        self.stop_alert()
         return "Snoozed for %s." % W.say_duration(seconds)

@@ -1,10 +1,13 @@
 """Settings and the list of timers, reminders and schedules, kept as JSON in the user's own folders
 (settings in ~/.config/bpss-assistant, the list in ~/.local/share/bpss-assistant). Every save writes
-beside the file and renames over it, so a crash never leaves half a file."""
+beside the file and renames over it, so a crash never leaves half a file. The list also keeps a backup
+copy (items.json.bak), used if items.json is ever missing or unreadable."""
 import datetime as dt
 import json
 import os
+import sys
 import threading
+import time
 import uuid
 
 from . import config_dir, data_dir
@@ -66,18 +69,41 @@ class Items:
 
     def __init__(self):
         self.path = os.path.join(data_dir(), "items.json")
+        self.backup = self.path + ".bak"
         self.lock = threading.RLock()
         self.items = []
         self.listeners = []
+        got = self._read(self.path)
+        if got is None and os.path.exists(self.path):
+            # unreadable: keep it aside (never overwrite it) and fall back to the backup
+            aside = "%s.broken-%d" % (self.path, int(time.time()))
+            try:
+                os.replace(self.path, aside)
+            except OSError:
+                aside = None
+            print("bpss-assistant: %s was unreadable%s; using the backup" %
+                  (self.path, " (kept as %s)" % aside if aside else ""), file=sys.stderr)
+        if got is None:
+            got = self._read(self.backup)
+            if got is not None and got:
+                print("bpss-assistant: restored %d timers and reminders from %s" % (len(got), self.backup), file=sys.stderr)
+        self.items = got or []
+
+    @staticmethod
+    def _read(path):
+        """The items in a list file, or None if it's missing or unreadable."""
         try:
-            with open(self.path, encoding="utf-8") as f:
-                self.items = json.load(f).get("items", [])
-        except (OSError, ValueError):
-            self.items = []
+            with open(path, encoding="utf-8") as f:
+                items = json.load(f).get("items")
+            return items if isinstance(items, list) else None
+        except (OSError, ValueError, AttributeError):
+            return None
 
     def save(self):
         with self.lock:
-            _write(self.path, {"items": self.items, "format": 1})
+            data = {"items": self.items, "format": 1}
+            _write(self.path, data)
+            _write(self.backup, data)       # the same, a second time: if one copy is ever lost, the other isn't
         for f in list(self.listeners):
             f()
 
@@ -102,9 +128,13 @@ class Items:
                     i.update(fields)
         self.save()
 
-    def of(self, *kinds):
+    def of(self, *kinds, ringing=False):
+        """Copies of the items of these kinds, soonest first. One that is going off right now
+        (marked 'ringing' until it's stopped) is left out unless ringing=True: to everyone else it's
+        already gone, as before; only the clock needs it, to go off again after a crash."""
         with self.lock:
-            return sorted([dict(i) for i in self.items if i["kind"] in kinds], key=lambda i: i["due"] or 0)
+            return sorted([dict(i) for i in self.items if i["kind"] in kinds and (ringing or not i.get("ringing"))],
+                          key=lambda i: i["due"] or 0)
 
 
 def next_scheduled(rule, after):
