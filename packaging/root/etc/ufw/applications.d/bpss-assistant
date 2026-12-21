@@ -1,0 +1,4 @@
+[BPSS-Assistant]
+title=BPSS Assistant
+description=Messages between BPSS Assistants on the home network (8765, or the fallbacks 8766 and 8767)
+ports=8765:8767/tcp

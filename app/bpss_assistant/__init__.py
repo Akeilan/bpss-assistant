@@ -3,7 +3,7 @@ Productivity Software Suite. Everything it hears is understood on this computer.
 import os
 import sys
 
-VERSION = "0.3.7"
+VERSION = "0.3.8"
 APP_ID = os.environ.get("BPSS_ASSISTANT_APP_ID") or "org.bpss.Assistant"     # tests run as their own app
 APP_NAME = "BPSS Assistant"
 

@@ -56,7 +56,8 @@ class Headless:
         log("stopping")
         self.ears.stop()
         self.brain.stop_alert()
-        self.web.shutdown()
+        if self.web is not None:
+            self.web.shutdown()
         return 0
 
     def _clock(self):

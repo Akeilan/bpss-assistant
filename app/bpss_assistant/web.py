@@ -5,7 +5,11 @@ town for the weather, chime, snooze, sensitivity, mute. A request can be typed a
 aloud, as if it had been said.
 
 Other Assistants on the home network find this one by GET /api/hello (its name) and leave messages
-by POST /api/message (relay.py): those two need no password.
+by POST /api/message (relay.py): those two need no password. A desktop Assistant (app.py) serves
+only those two: its settings are in its own window.
+
+The port is 8765, or the first free one of the fallbacks 8766 and 8767 when something else on the
+machine has it (relay.PORTS); BPSS_ASSISTANT_WEB_PORT or --port picks one alone.
 
 A password is set on the first visit; after that every page needs it. Only addresses on the home
 network are served (private, loopback and link-local ranges). The password is kept only as a
@@ -26,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import APP_NAME, VERSION, config_dir, hearing, speech, store, users, weather
 from .hearing import log
 
-PORT = int(os.environ.get("BPSS_ASSISTANT_WEB_PORT") or 8765)
+PORT = int(os.environ.get("BPSS_ASSISTANT_WEB_PORT") or 0) or None     # one port alone, instead of relay.PORTS
 COOKIE = "bpss_assistant"
 SESSION_DAYS = 90
 ITERATIONS = 200_000
@@ -377,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"assistant": APP_NAME, "name": name, "version": VERSION,
                                                "users": users.names(), "places": users.places(self.app.settings)}).encode(),
                               "application/json")
+        if self.server.api_only:
+            return self._send(404, b"Not found", "text/plain")
         signed = self.auth.valid(self._token())
         if not signed:
             if path.startswith("/api/"):
@@ -406,6 +412,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/message":              # from another Assistant on the home network (relay.py)
             return self._message()
+        if self.server.api_only:
+            return self._send(404, b"Not found", "text/plain")
         if not self._same_origin():
             return self._send(403, b"Forms only from this page.", "text/plain")
         f = self._form()
@@ -543,9 +551,24 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve(app, port=None):
-    srv = Server(("::", port or PORT), Handler)
-    srv.app, srv.auth = app, Auth()
+def serve(app, port=None, api_only=False):
+    """Listens on 8765, or the first free fallback (relay.PORTS); port (or BPSS_ASSISTANT_WEB_PORT)
+    picks one alone. api_only: only /api/hello and /api/message (a desktop Assistant). None when
+    no port could be had: the Assistant still sends messages, it just can't be found."""
+    from . import relay
+    srv = None
+    for p in ([port or PORT] if (port or PORT) else relay.PORTS):
+        try:
+            srv = Server(("::", p), Handler)
+            break
+        except OSError as e:
+            log("web: port %d not free (%s)" % (p, e.strerror or e))
+    if srv is None:
+        log("web: no port free: other Assistants can't find this one")
+        return None
+    srv.app, srv.api_only = app, api_only
+    srv.auth = None if api_only else Auth()
+    relay.MY_PORT = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True, name="web").start()
-    log("settings page on port", srv.server_address[1])
+    log("%s on port %d" % ("messages" if api_only else "settings page", srv.server_address[1]))
     return srv

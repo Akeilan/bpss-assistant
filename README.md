@@ -103,8 +103,17 @@ says "Message" and plays it, pausing Kodi meanwhile. It doesn't say who sent it,
 name never comes out of a speaker where another Assistant could wake to it; who it was from is in
 La Casa's list of messages. A typed request goes as words.
 
-The sender asks first where it last found that name, then every address on the home network
-(port 8765, `/api/hello`). Each side remembers the other (`assistants.json` in the data folder):
+Every Assistant, on a desktop or a Kodi box, listens on port 8765, or on the first free one of the
+fallbacks 8766 and 8767 when something else on its machine already has 8765. A desktop one answers
+only the two calls other Assistants use (`/api/hello`, `/api/message`); its settings stay in its
+window. With a firewall on, the ports must be open to the home network; the package brings a ufw
+profile for them:
+
+    sudo ufw allow from 192.168.1.0/24 to any app BPSS-Assistant
+
+The sender asks first where it last found that name (that address on its last port, then on the
+other two), then every address on the home network on all three ports (`/api/hello`). Each side
+remembers the other (`assistants.json` in the data folder):
 a name it met before but can't reach now is "offline"; a name it never met, it "cannot find".
 Recordings stay in memory on both sides and are never saved: each machine wipes its copy 15 seconds
 after it's done with it (after sending, after playing).

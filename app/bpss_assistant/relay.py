@@ -1,9 +1,10 @@
 """Messages between Assistants on the home network: "Jeeves, tell La Casa dinner is ready."
 
-Finding one: every Assistant with a settings page (headless.py, on a Kodi box) answers
-GET /api/hello on port 8765 with its name. The sender asks the address where it last found that
-name first, then every address of its home network(s) at once (at most a /24 around each of its own
-addresses); plain outgoing connections, so a firewall on the sender doesn't get in the way.
+Finding one: every Assistant (on a desktop or a Kodi box) listens on port 8765, or when something
+else on its machine has that port, on the first free one of the fallbacks 8766 and 8767 (web.py),
+and answers GET /api/hello there with its name. The sender asks the address and port where it last
+found that name first, then that address on the other ports, then every address of its home
+network(s) on all three ports at once (at most a /24 around each of its own addresses).
 
 The ones found are remembered (assistants.json in the data folder), so a name it has met before but
 can't find now is "offline", and a name it never met is one it "cannot find". An Assistant that
@@ -36,7 +37,9 @@ from . import data_dir, users
 from .held import Held, wipe_bytes
 from .hearing import _key, log
 
-PORT = 8765
+PORTS = (8765, 8766, 8767)     # 8765 first; the other two when something else has it
+PORT = PORTS[0]
+MY_PORT = None                  # the one this Assistant listens on (web.serve), told to whoever it sends to
 PROBE_TIMEOUT = 0.8
 LOCK = threading.Lock()
 
@@ -102,7 +105,7 @@ def own_networks():
     try:
         out = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True, timeout=5).stdout
         for a in json.loads(out):
-            if a.get("ifname", "").startswith(("lo", "docker", "br-", "veth", "virbr", "wg", "tun", "tap")):
+            if a.get("ifname", "").startswith(SKIP):
                 continue
             for i in a.get("addr_info") or []:
                 ip = ipaddress.ip_address(i["local"])
@@ -112,30 +115,70 @@ def own_networks():
                 nets.append((ip, net))
     except (OSError, ValueError, KeyError):
         pass
+    if not nets:                # no `ip` (the Kodi box's container): ask the kernel for each interface
+        nets = _ioctl_networks()
+    return nets
+
+
+SKIP = ("lo", "docker", "br-", "veth", "virbr", "wg", "tun", "tap")
+
+
+def _ioctl_networks():
+    """own_networks() without the `ip` command: each interface's IPv4 address and netmask, from
+    the kernel (Linux ioctls); tunnels and bridges skipped, as there."""
+    import fcntl
+    import socket
+    import struct
+    nets = []
+    try:
+        names = [n for _i, n in socket.if_nameindex()]
+    except OSError:
+        return nets
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for name in names:
+            if name.startswith(SKIP):
+                continue
+            req = struct.pack("256s", name.encode()[:15])
+            try:
+                addr = socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, req)[20:24])     # SIOCGIFADDR
+                mask = socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x891b, req)[20:24])     # SIOCGIFNETMASK
+                ip = ipaddress.ip_address(addr)
+                prefix = ipaddress.ip_network("0.0.0.0/%s" % mask).prefixlen
+            except (OSError, ValueError):
+                continue                # no IPv4 address on it
+            if ip.is_private and not ip.is_loopback:
+                nets.append((ip, ipaddress.ip_network("%s/%d" % (ip, max(24, prefix)), strict=False)))
     return nets
 
 
 def scan(want=None):
-    """{lower name: (name, host, port)} of the Assistants answering on the home network, each one
-    remembered with its users. With want (a lower name), it stops as soon as that one answers."""
+    """{lower name: (name, host, port)} of the Assistants answering on the home network, on any of
+    PORTS, each one remembered with its users. With want (a lower name), it stops as soon as that
+    one answers."""
     found = {}
-    hosts = []
+    asks = []
     for ip, net in own_networks():
-        hosts += [str(h) for h in net.hosts() if h != ip]
+        asks += [(str(h), p) for h in net.hosts() if h != ip for p in PORTS]
     stop = threading.Event()
+    lock = threading.Lock()
 
-    def ask(h):
+    def ask(hp):
         if stop.is_set():
             return
-        got = hello(h)
+        h, p = hp
+        got = hello(h, p)
         if got:
             n, who, places = got
-            found[n.lower()] = (n, h, PORT)
-            remember(n, h, PORT, who, places)
+            with lock:
+                first = n.lower() not in found
+                if first:
+                    found[n.lower()] = (n, h, p)
+            if first:
+                remember(n, h, p, who, places)
             if want and n.lower() == want:
                 stop.set()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
-        list(ex.map(ask, hosts))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=64 * len(PORTS)) as ex:
+        list(ex.map(ask, asks))
     return found
 
 
@@ -145,10 +188,12 @@ def find(name):
     want = name.lower()
     k = known().get(want)
     if k:
-        got = hello(k["host"], k.get("port", PORT))
-        if got and got[0].lower() == want:
-            remember(got[0], k["host"], k.get("port", PORT), got[1], got[2])
-            return got[0], k["host"], k.get("port", PORT)
+        last = k.get("port", PORT)
+        for p in [last] + [p for p in PORTS if p != last]:      # where it was, then its other ports
+            got = hello(k["host"], p)
+            if got and got[0].lower() == want:
+                remember(got[0], k["host"], p, got[1], got[2])
+                return got[0], k["host"], p
     return scan(want).get(want)
 
 
@@ -232,7 +277,7 @@ def send(host, port, sender, text, wav=None, timeout=35, to="", mine=None, place
     req = urllib.request.Request("http://%s:%d/api/message" % (_host(host), port), data=wav if wav else b"", method="POST",
                                  headers={"Content-Type": "audio/wav" if wav else "application/octet-stream",
                                           "X-From": urllib.parse.quote(sender or ""),
-                                          "X-Port": str(PORT),
+                                          "X-Port": str(MY_PORT or PORT),
                                           "X-To": urllib.parse.quote(to or ""),
                                           "X-Users": urllib.parse.quote(json.dumps(users.names() if mine is None else mine)),
                                           "X-Places": urllib.parse.quote(json.dumps(list(places or ()))),

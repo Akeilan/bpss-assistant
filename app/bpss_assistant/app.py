@@ -40,6 +40,8 @@ class AssistantApp(Gtk.Application):
         self._paused = None
         self._level_n = 0
         self.css = None
+        self.web = None
+        self._message_lock = threading.Lock()   # one message at a time
 
     # ---- start
     def do_startup(self):
@@ -78,6 +80,8 @@ class AssistantApp(Gtk.Application):
             from .tray import Tray
             self.tray = Tray(self.tray_menu, self.toggle_card)
             hearing.log("tray:", self.tray.kind)
+            from . import web
+            self.web = web.serve(self, api_only=True)       # other Assistants find it and leave messages
         if not self.settings.get("name"):
             self.present_window()
         elif "--background" not in args:
@@ -241,6 +245,8 @@ class AssistantApp(Gtk.Application):
             self.card.hide()
         if self.ears:
             self.ears.stop()
+        if self.web is not None:
+            self.web.shutdown()
         self.brain.stop_alert()
         self.release()
         self.quit()
@@ -415,6 +421,46 @@ class AssistantApp(Gtk.Application):
         finally:
             if held is not None:
                 held.done()
+
+    def receive(self, sender, text, wav=None, to=""):
+        """A message from another Assistant (web.py, on its own thread): the music pauses, a chime,
+        "Message.", then the sender's own recording (or the words, in this Assistant's voice), and
+        the music goes on. Who it's from shows on the card and in the window. wav is a held.Held:
+        wiped 15 seconds after it has played. The desktop's sound server shares the speaker, so the
+        message is always taken (True)."""
+        threading.Thread(target=self._play_message, args=(sender, text, wav, to), daemon=True,
+                         name="message").start()
+        return True
+
+    def _play_message(self, sender, text, wav, to=""):
+        with self._message_lock:
+            hearing.log("message from %r%s: %r (%s)" % (sender, " for %r" % to if to else "", text,
+                                                        "recording %d bytes" % len(wav) if wav else "text"))
+            head = "Message%s from %s" % (" for %s" % to if to else "", sender or "another assistant")
+            idle(self._show_answer, "", "%s: %s" % (head, text) if text else head)
+            paused = music.pause_if_playing()
+            if self.ears:
+                self.ears.speaking = True
+            try:
+                self.speaker.ready()
+                self.speaker.chime("alert")
+                # just "Message.": no sender's name aloud, so it can't wake the Assistant that sent it
+                if wav:
+                    self.speaker.say("Message.")
+                    self.speaker.play_wav(wav.buf)
+                else:
+                    self.speaker.say("Message. %s" % text)
+            except Exception:       # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+            finally:
+                if wav is not None:
+                    wav.done()                  # played (or failed): wiped 15 s from now
+                time.sleep(0.8)
+                if self.ears:
+                    self.ears.speaking = False
+                if paused:
+                    music.resume(True)
 
     def say_with(self, text, voice=None, volume=None, speaker=None):
         s = dict(self.settings)
