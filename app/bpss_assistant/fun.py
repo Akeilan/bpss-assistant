@@ -1,10 +1,12 @@
 """Clean jokes and riddles from free, no-key internet sources with offline fallbacks."""
 import json
 import random
+import re
 import urllib.request
 
 _UA = "BPSS-Assistant/0.4"
 _TIMEOUT = 4
+_STOP = {"a", "an", "the", "is", "it", "its", "to", "of", "in", "on", "for", "i", "think", "my", "guess", "maybe", "answer", "ready", "whats", "what"}
 
 _FALLBACK_JOKES = [
     "Why did the scarecrow win an award? Because he was outstanding in his field.",
@@ -66,13 +68,23 @@ def joke():
     return random.choice(_FALLBACK_JOKES)
 
 
+def check_guess(heard, answer):
+    """Return True if the user's spoken sentence contains the key word(s) of the answer."""
+    def words(s):
+        return {w for w in re.findall(r"[a-z0-9]+", (s or "").lower()) if w not in _STOP and len(w) >= 2}
+    key = words(answer)
+    if not key:
+        return False
+    return bool(key & words(heard))
+
+
 def riddle():
-    """Return (question, answer) for a clean riddle."""
+    """Return (question, answer) for a clean, concise riddle."""
     try:
         d = _get_json("https://riddles-api.vercel.app/random")
         q = _clean_text(d.get("riddle"))
         a = _clean_text(d.get("answer"))
-        if q and a and len(q) < 400 and len(a) < 200:
+        if q and a and len(q) < 220 and len(a) < 120:
             return q, a
     except Exception:
         pass

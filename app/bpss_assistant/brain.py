@@ -33,6 +33,7 @@ class Brain:
         self.now = now or dt.datetime.now
         self.pending = None           # the question it asked: ('timer_length', label) and so on
         self.last_riddle = None       # answer to the most recent riddle asked
+        self.last_fun = None          # "joke" or "riddle" for "another one"
         self.alert = None
         self.last = ("", "")          # last heard, last answer
 
@@ -124,17 +125,28 @@ class Brain:
                 return "I can't make announcements from here.", False
             return self.on_tell(it["rest"], announce=True), False
         if k == "joke":
+            self.last_fun = "joke"
             return fun.joke(), False
         if k == "riddle":
             q, a = fun.riddle()
             self.last_riddle = a
+            self.last_fun = "riddle"
             return "%s When you're ready, ask me for the answer." % q, False
+        if k == "another":
+            if self.last_fun == "joke":
+                return fun.joke(), False
+            if self.last_fun == "riddle":
+                q, a = fun.riddle()
+                self.last_riddle = a
+                return "%s When you're ready, ask me for the answer." % q, False
         if k == "riddle_answer":
             if not self.last_riddle:
                 return "I haven't asked a riddle yet. Try saying: tell me a riddle.", False
             ans = self.last_riddle
             self.last_riddle = None
-            return "The answer is: %s." % ans.rstrip("."), False
+            right = fun.check_guess(it.get("heard") or "", ans)
+            lead = "Spot on! " if right else ""
+            return "%sThe answer is: %s." % (lead, ans.rstrip(".")), False
         if k == "thanks":
             return "You're welcome.", False
         if k == "shuffle":
@@ -177,9 +189,13 @@ class Brain:
             rest = self.unjoin_tell(it.get("heard") or "")     # "Telecosa, it's time to go."
             if rest:
                 return self.on_tell(rest), False
+        if self.last_riddle and fun.check_guess(it.get("heard") or "", self.last_riddle):
+            ans = self.last_riddle
+            self.last_riddle = None
+            return "Spot on! The answer is: %s." % ans.rstrip("."), False
         if len(re.findall(r"[a-z]+", (it.get("heard") or "").lower())) >= 3:
             # it heard you clearly enough: it just can't do that (yet)
-            return "Sorry, I can't help with that yet. I can do timers, reminders, alarms, music, the weather, spelling, sums and conversions.", False
+            return "Sorry, I can't help with that yet. I can do timers, reminders, alarms, music, the weather, spelling, sums, conversions, jokes and riddles.", False
         return "Sorry, I didn't catch that.", False
 
     def _timer(self, seconds, label, now):

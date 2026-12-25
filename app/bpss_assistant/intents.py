@@ -99,7 +99,10 @@ def _fun(t, now):
         return {"kind": "joke"}
     if re.fullmatch(r"(?:(?:tell|give|ask|say|share) (?:me |us )?(?:a |another )?riddle|riddle|another riddle)", t):
         return {"kind": "riddle"}
-    if re.fullmatch(r"(?:i give up|give up|what(?:s| is) the answer|tell (?:me |us )the answer|the answer|answer)", t):
+    if re.fullmatch(r"(?:another(?: (?:one|1))?|next(?: (?:one|1))?|(?:one|1) more|tell (?:me |us )?another(?: (?:one|1))?|what(?:s| is) the next (?:one|1))", t):
+        return {"kind": "another"}
+    if re.search(r"\b(?:i give up|give up|what(?:s| is) the answer|ready for the answer|tell (?:me |us )the answer|reveal(?: the answer)?)\b", t) \
+            or re.fullmatch(r"(?:the )?answer", t):
         return {"kind": "riddle_answer"}
     return None
 
