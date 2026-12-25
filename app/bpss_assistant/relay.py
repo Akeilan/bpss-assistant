@@ -120,12 +120,65 @@ def own_networks():
     return nets
 
 
-SKIP = ("lo", "docker", "br-", "veth", "virbr", "wg", "tun", "tap")
+# not the home network: loopback, containers' bridges, and VPNs (WireGuard, OpenVPN, Tailscale,
+# ZeroTier, PPP and the like)
+SKIP = ("lo", "docker", "br-", "veth", "virbr", "wg", "tun", "tap", "tailscale", "zt", "ppp", "nordlynx",
+        "proton", "ipsec", "vti", "gre", "sit", "ip6tnl")
 
 
-def _ioctl_networks():
+def lan_networks():
+    """Every network this machine is on through a home-network interface (VPNs, tunnels and
+    bridges skipped, as for the scan), each at its real size (its netmask), IPv4 and IPv6. Who may
+    talk to this Assistant (web.home_network). Asked of the system at most every 30 seconds."""
+    with _LAN_LOCK:
+        when, nets = _LAN
+        if nets is not None and time.monotonic() - when < 30:
+            return nets
+    nets = []
+    try:
+        out = subprocess.run(["ip", "-j", "addr"], capture_output=True, text=True, timeout=5).stdout
+        for a in json.loads(out):
+            if a.get("ifname", "").startswith(SKIP):
+                continue
+            for i in a.get("addr_info") or []:
+                net = ipaddress.ip_network("%s/%d" % (i["local"], int(i["prefixlen"])), strict=False)
+                if not net.is_loopback:
+                    nets.append(net)
+    except (OSError, ValueError, KeyError, TypeError):
+        nets = []
+    if not nets:                # no `ip` (the Kodi box's container): the kernel's own lists
+        nets = [ipaddress.ip_network("%s/%d" % (ip, net.prefixlen), strict=False)
+                for ip, net in _ioctl_networks(clamp=False)] + _proc_v6_networks()
+    with _LAN_LOCK:
+        _LAN[:] = [time.monotonic(), nets]
+    return nets
+
+
+_LAN_LOCK = threading.Lock()
+_LAN = [0.0, None]
+
+
+def _proc_v6_networks():
+    """The IPv6 networks of the home-network interfaces, from /proc/net/if_inet6."""
+    nets = []
+    try:
+        with open("/proc/net/if_inet6", encoding="ascii") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 6 or parts[5].startswith(SKIP):
+                    continue
+                addr = ipaddress.IPv6Address(bytes.fromhex(parts[0]))
+                net = ipaddress.ip_network("%s/%d" % (addr, int(parts[2], 16)), strict=False)
+                if not net.is_loopback:
+                    nets.append(net)
+    except (OSError, ValueError):
+        pass
+    return nets
+
+
+def _ioctl_networks(clamp=True):
     """own_networks() without the `ip` command: each interface's IPv4 address and netmask, from
-    the kernel (Linux ioctls); tunnels and bridges skipped, as there."""
+    the kernel (Linux ioctls); tunnels and bridges skipped, as there. clamp: at most a /24."""
     import fcntl
     import socket
     import struct
@@ -146,7 +199,9 @@ def _ioctl_networks():
                 prefix = ipaddress.ip_network("0.0.0.0/%s" % mask).prefixlen
             except (OSError, ValueError):
                 continue                # no IPv4 address on it
-            if ip.is_private and not ip.is_loopback:
+            if not clamp and not ip.is_loopback:
+                nets.append((ip, ipaddress.ip_network("%s/%d" % (ip, prefix), strict=False)))
+            elif ip.is_private and not ip.is_loopback:
                 nets.append((ip, ipaddress.ip_network("%s/%d" % (ip, max(24, prefix)), strict=False)))
     return nets
 

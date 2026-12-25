@@ -66,3 +66,26 @@ def wipe_bytes(b):
             del b[:]
         except BufferError:
             pass
+
+
+MAX_WAITING = 4                 # messages taken but not played yet, on one Assistant
+
+
+class Waiting:
+    """How many messages are waiting to be played (each holds its audio until then): at most
+    MAX_WAITING; one more is refused, so the sender hears that the speaker is busy."""
+    def __init__(self, most=MAX_WAITING):
+        self.most = most
+        self.n = 0
+        self.lock = threading.Lock()
+
+    def enter(self):
+        with self.lock:
+            if self.n >= self.most:
+                return False
+            self.n += 1
+            return True
+
+    def leave(self):
+        with self.lock:
+            self.n = max(0, self.n - 1)

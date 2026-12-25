@@ -35,6 +35,8 @@ class Headless:
         self._alert_paused = False
         self.quit = threading.Event()
         self._message_lock = threading.Lock()   # one message at a time
+        from .held import Waiting
+        self._waiting = Waiting()               # and only a few waiting for their turn
         from .kodi import KodiMusic
         music.BACKEND = KodiMusic()
 
@@ -200,10 +202,20 @@ class Headless:
         sender named one ("Message for Dad from Jeeves.").
         Returns once it knows whether it can play it: True when the speaker is its own, False when
         it can't get it (something else holds it), so the sender isn't told it was delivered."""
+        if not self._waiting.enter():           # too many already waiting: refused, as busy
+            log("message from %r refused: %d already waiting" % (sender, self._waiting.most))
+            if wav is not None:
+                wav.done()
+            return False
         result = {"ok": None}
         started = threading.Event()
-        threading.Thread(target=self._play_message, args=(sender, text, wav, to, result, started),
-                         daemon=True, name="message").start()
+
+        def play():
+            try:
+                self._play_message(sender, text, wav, to, result, started)
+            finally:
+                self._waiting.leave()
+        threading.Thread(target=play, daemon=True, name="message").start()
         started.wait(SPEAKER_WAIT + 8)
         return result["ok"] is not False        # still queued behind another message: taken
 

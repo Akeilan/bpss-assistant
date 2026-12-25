@@ -11,8 +11,9 @@ only those two: its settings are in its own window.
 The port is 8765, or the first free one of the fallbacks 8766 and 8767 when something else on the
 machine has it (relay.PORTS); BPSS_ASSISTANT_WEB_PORT or --port picks one alone.
 
-A password is set on the first visit; after that every page needs it. Only addresses on the home
-network are served (private, loopback and link-local ranges). The password is kept only as a
+A password is set on the first visit; after that every page needs it. Only this machine and
+addresses on its own home network(s) are served: the subnets of its home-network interfaces, never
+a VPN's (relay.lan_networks). The password is kept only as a
 salted PBKDF2 hash, sign-ins as hashes of random tokens, both in web.json beside the settings."""
 import hashlib
 import hmac
@@ -35,6 +36,9 @@ COOKIE = "bpss_assistant"
 SESSION_DAYS = 90
 ITERATIONS = 200_000
 MAX_MESSAGE = 4 * 1024 * 1024       # a minute of 16 kHz speech is 1.9 MB
+READ_TIMEOUT = 15                   # seconds a connection may stay silent before it's dropped
+MESSAGE_SECONDS = 30                # the most a message's upload may take, all told
+MAX_RECEIVING = 3                   # messages being uploaded at once; more are refused (busy)
 
 STATE_WORDS = {"loading": "Starting up…", "off": "Not listening", "wake": "Listening for its name",
                "command": "Taking a request", "thinking": "Thinking", "prompt": "Waiting for an answer"}
@@ -100,13 +104,29 @@ class Auth:
 
 
 def home_network(addr):
+    """Whether addr is this machine itself or on one of its home networks: the subnets of its own
+    home-network interfaces (relay.lan_networks), never a VPN's, nor every private range."""
+    from . import relay
+    host, _, scope = addr.partition("%")
     try:
-        ip = ipaddress.ip_address(addr.split("%")[0])
+        ip = ipaddress.ip_address(host)
     except ValueError:
         return False
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
-    return ip.is_private or ip.is_loopback or ip.is_link_local
+    if ip.is_loopback:
+        return True
+    if scope and (scope.startswith(relay.SKIP) or scope.isdigit() and _ifname(int(scope)).startswith(relay.SKIP)):
+        return False                    # link-local through a VPN or a bridge
+    return any(ip.version == n.version and ip in n for n in relay.lan_networks())
+
+
+def _ifname(index):
+    import socket
+    try:
+        return socket.if_indextoname(index)
+    except OSError:
+        return ""
 
 
 # ---- the page
@@ -316,6 +336,7 @@ whenever its settings are opened from this network.</p>%s
 class Handler(BaseHTTPRequestHandler):
     server_version = "BPSSAssistant"
     sys_version = ""
+    timeout = READ_TIMEOUT
 
     def log_message(self, fmt, *a):
         log("web:", self.client_address[0], fmt % a)
@@ -458,19 +479,42 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"Not found", "text/plain")
 
     def _message(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_MESSAGE:
+        if not self.server.receiving.acquire(blocking=False):
+            self.close_connection = True
+            return self._send(503, b'{"busy": true}', "application/json")
+        try:
+            return self._take_message()
+        finally:
+            self.server.receiving.release()
+
+    def _take_message(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0 or n > MAX_MESSAGE:
+            self.close_connection = True
             return self._send(413, b"{}", "application/json")
-        from .held import Held
+        from .held import Held, wipe_bytes
         body = bytearray(n)                     # read straight into the buffer that gets wiped
         got = 0
         view = memoryview(body)
-        while got < n:
-            k = self.rfile.readinto(view[got:])
-            if not k:
-                break
-            got += k
-        view.release()
+        end = time.monotonic() + MESSAGE_SECONDS
+        try:
+            while got < n and time.monotonic() < end:
+                k = self.rfile.readinto1(view[got:])     # one read at a time, so the clock is seen
+                if not k:
+                    break
+                got += k
+        except OSError:                         # silent too long (READ_TIMEOUT), or gone
+            pass
+        finally:
+            view.release()
+        if got < n:
+            wipe_bytes(body)
+            self.close_connection = True
+            log("web: message from", self.client_address[0], "cut off after %d of %d bytes" % (got, n))
+            return self._send(408, b"{}", "application/json")
         sender = urllib.parse.unquote(self.headers.get("X-From") or "")[:40]
         text = urllib.parse.unquote(self.headers.get("X-Text") or "")[:500]
         to = " ".join(urllib.parse.unquote(self.headers.get("X-To") or "").split())[:40]
@@ -482,10 +526,9 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             return v if isinstance(v, list) else None
         wav = None
-        if got == n and body[:4] == b"RIFF" and body[8:12] == b"WAVE":
+        if body[:4] == b"RIFF" and body[8:12] == b"WAVE":
             wav = Held(body, "the message from %s" % (sender or "another assistant"))
         else:
-            from .held import wipe_bytes
             wipe_bytes(body)
         if not wav and not text.strip():
             return self._send(400, b"{}", "application/json")
@@ -547,6 +590,10 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     address_family = __import__("socket").AF_INET6
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.receiving = threading.BoundedSemaphore(MAX_RECEIVING)     # uploads of messages under way
 
     def server_bind(self):
         import socket

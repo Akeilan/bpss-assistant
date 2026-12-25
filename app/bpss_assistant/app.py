@@ -42,6 +42,8 @@ class AssistantApp(Gtk.Application):
         self.css = None
         self.web = None
         self._message_lock = threading.Lock()   # one message at a time
+        from .held import Waiting
+        self._waiting = Waiting()               # and only a few waiting for their turn
 
     # ---- start
     def do_startup(self):
@@ -427,9 +429,19 @@ class AssistantApp(Gtk.Application):
         "Message.", then the sender's own recording (or the words, in this Assistant's voice), and
         the music goes on. Who it's from shows on the card and in the window. wav is a held.Held:
         wiped 15 seconds after it has played. The desktop's sound server shares the speaker, so the
-        message is always taken (True)."""
-        threading.Thread(target=self._play_message, args=(sender, text, wav, to), daemon=True,
-                         name="message").start()
+        message is taken (True) unless too many are already waiting (False)."""
+        if not self._waiting.enter():           # too many already waiting: refused, as busy
+            hearing.log("message from %r refused: %d already waiting" % (sender, self._waiting.most))
+            if wav is not None:
+                wav.done()
+            return False
+
+        def play():
+            try:
+                self._play_message(sender, text, wav, to)
+            finally:
+                self._waiting.leave()
+        threading.Thread(target=play, daemon=True, name="message").start()
         return True
 
     def _play_message(self, sender, text, wav, to=""):

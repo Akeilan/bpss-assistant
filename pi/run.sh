@@ -10,7 +10,7 @@ TZ_NAME="$(sed -n 's/^TIMEZONE=//p' /storage/.cache/timezone 2>/dev/null)"
 docker rm -f bpss-assistant >/dev/null 2>&1 || true
 docker run -d --name bpss-assistant --restart unless-stopped \
   --network host --ipc host --device /dev/snd --group-add "$AUDIO_GID" \
-  -e TZ="${TZ_NAME:-UTC}" -e BPSS_ASSISTANT_DEBUG=1 \
+  -e TZ="${TZ_NAME:-UTC}" \
   -v /storage/bpss-assistant:/data \
   bpss-assistant
 echo "BPSS Assistant started: http://$(hostname):8765/"
