@@ -504,6 +504,9 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, b'{"ok": true}', "application/json")
 
     def _save_settings(self, f):
+        """A field the form didn't send keeps its setting: a page left open since before an update
+        lacks the newer fields. One sent empty was cleared. (An unticked box is never sent, so
+        chime and muted, on every version's page, are off when missing.)"""
         s = self.app.settings
         name = " ".join(f.get("name", "").split())[:40]
         if not name:
@@ -513,15 +516,18 @@ class Handler(BaseHTTPRequestHandler):
 
         def num(key, lo, hi, default):
             try:
-                return min(hi, max(lo, float(f.get(key, default))))
-            except ValueError:
-                return default
-        s.update(name=name, voice=f.get("voice", ""), volume=round(num("volume", 0.1, 1.5, store.DEFAULT_VOLUME), 2),
-                 mic=f.get("mic", ""), speaker=f.get("speaker", ""),
+                return min(hi, max(lo, float(f[key])))
+            except (KeyError, ValueError):
+                return s.get(key, default)
+        s.update(name=name, volume=round(num("volume", 0.1, 1.5, store.DEFAULT_VOLUME), 2),
                  sensitivity=round(num("sensitivity", 0.5, 0.95, 0.75), 2),
                  snooze_minutes=int(num("snooze_minutes", 1, 60, 9)),
-                 chime="chime" in f, muted="muted" in f, locations=users.parse_places(f.get("locations", "")))
-        users.save(users.parse(f.get("users", "")))
+                 chime="chime" in f, muted="muted" in f)
+        s.update({k: f[k] for k in ("voice", "mic", "speaker") if k in f})
+        if "locations" in f:
+            s["locations"] = users.parse_places(f["locations"])
+        if "users" in f:
+            users.save(users.parse(f["users"]))
         if f.get("place_pick"):
             try:
                 p = json.loads(f["place_pick"])
