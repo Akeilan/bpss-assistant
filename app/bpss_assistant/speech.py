@@ -204,8 +204,11 @@ class Voice:
         for words, punct in CLAUSE.findall(text):
             if not words.strip():
                 continue
-            r = subprocess.run(["espeak-ng", "-q", "--ipa", "-v", self.espeak_voice, words],
-                               capture_output=True, text=True, timeout=20)
+            # The words go in on stdin, never as an argument: a clause starting with "-" ("-w file",
+            # "--phonout=file") would be read as options, and /api/message text arrives unchecked.
+            # (Plain stdin, not --stdin: that one drops the last word when there is no newline.)
+            r = subprocess.run(["espeak-ng", "-q", "--ipa", "-v", self.espeak_voice],
+                               input=words, capture_output=True, text=True, timeout=20)
             ph = " ".join(r.stdout.split())
             ph = re.sub(r"\([^)]+\)", "", ph)       # language-switch flags
             if words.strip() in LETTER_SOUNDS and self.espeak_voice == "en-us":
@@ -467,7 +470,9 @@ class Speaker:
             pcm, rate = v.synth(text)
             write_wav(path, pcm, rate)
         elif shutil.which("espeak-ng"):
-            subprocess.run(["espeak-ng", "-v", "en-us", "-w", path, text], timeout=30)
+            # text on stdin, never as an argument (see Voice.phonemes)
+            subprocess.run(["espeak-ng", "-v", "en-us", "-w", path], input=text, text=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         else:
             return
         self._play_file(path)
