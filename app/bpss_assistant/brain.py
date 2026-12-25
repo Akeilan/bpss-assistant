@@ -195,7 +195,7 @@ class Brain:
             return "Spot on! The answer is: %s." % ans.rstrip("."), False
         if len(re.findall(r"[a-z]+", (it.get("heard") or "").lower())) >= 3:
             # it heard you clearly enough: it just can't do that (yet)
-            return "Sorry, I can't help with that yet. I can do timers, reminders, alarms, music, the weather, spelling, sums, conversions, jokes and riddles.", False
+            return "Sorry, I can't help with that yet.", False
         return "Sorry, I didn't catch that.", False
 
     def _timer(self, seconds, label, now):
