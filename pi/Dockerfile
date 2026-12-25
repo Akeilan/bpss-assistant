@@ -27,4 +27,4 @@ USER assistant
 ENV PYTHONPATH=/usr/lib/bpss-assistant BPSS_ASSISTANT_CONFIG=/data/config BPSS_ASSISTANT_DATA=/data/data \
     XDG_RUNTIME_DIR=/tmp
 EXPOSE 8765
-CMD ["python3", "-m", "bpss_assistant", "--headless"]
+CMD ["python3", "-P", "-m", "bpss_assistant", "--headless"]

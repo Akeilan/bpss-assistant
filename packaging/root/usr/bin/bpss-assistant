@@ -1,4 +1,5 @@
 #!/bin/sh
 # BPSS Assistant: timers, reminders, schedules and songs by voice
+# -P: the folder it's started from is never searched for modules, so a file there can't stand in for one of its own
 export PYTHONPATH="/usr/lib/bpss-assistant${PYTHONPATH:+:$PYTHONPATH}"
-exec "${BPSS_PYTHON:-/usr/bin/python3}" -m bpss_assistant "$@"
+exec "${BPSS_PYTHON:-/usr/bin/python3}" -P -m bpss_assistant "$@"
