@@ -26,8 +26,8 @@ def _strip(t, span):
 
 # "announce everywhere, time for bed", "announce to the kids' rooms ...", "announce dinner's ready"
 ANNOUNCE = re.compile(r"^\W*(?:(?:please|can you|could you|would you)\W+)?(?:make\W+an?\W+)?announce(?:d|ment)?\b\W*(?:(?:to|in|on)\W+)?(.*)$", re.I | re.S)
-# "tell La Casa dinner is ready" (not "tell me the time")
-TELL = re.compile(r"^\W*(?:(?:please|can you|could you|would you)\W+)?tell\W+(?!(?:me|us|you|the time)\b)(\w.*)$", re.I | re.S)
+# "tell La Casa dinner is ready" (not "tell me the time", "tell a joke", "tell a riddle")
+TELL = re.compile(r"^\W*(?:(?:please|can you|could you|would you)\W+)?tell\W+(?!(?:me|us|you|the time|a joke|a riddle|another joke|another riddle)\b)(\w.*)$", re.I | re.S)
 
 
 def parse(text, now, name=""):
@@ -71,7 +71,7 @@ def _parse(text, now, name=""):
     if sp:
         sp["heard"] = text
         return sp
-    for f in (_stop, _music, _list, _cancel, _left, _timer, _schedule, _remind_every, _remind, _alarm, _weather, _play,
+    for f in (_stop, _fun, _music, _list, _cancel, _left, _timer, _schedule, _remind_every, _remind, _alarm, _weather, _play,
               _clock):
         r = f(t, now)
         if r:
@@ -91,6 +91,16 @@ def _stop(t, now):
     if m:
         d = W.find_duration(m.group(1) or "") if m.group(1) else None
         return {"kind": "snooze", "seconds": d[0] if d else 9 * 60}
+    return None
+
+
+def _fun(t, now):
+    if re.fullmatch(r"(?:(?:tell|give|say|share) (?:me |us )?(?:a |another )?joke|joke|another joke|make me laugh)", t):
+        return {"kind": "joke"}
+    if re.fullmatch(r"(?:(?:tell|give|ask|say|share) (?:me |us )?(?:a |another )?riddle|riddle|another riddle)", t):
+        return {"kind": "riddle"}
+    if re.fullmatch(r"(?:i give up|give up|what(?:s| is) the answer|tell (?:me |us )the answer|the answer|answer)", t):
+        return {"kind": "riddle_answer"}
     return None
 
 

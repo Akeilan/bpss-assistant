@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from . import calc, intents, music, store, weather
+from . import calc, fun, intents, music, store, weather
 from . import words as W
 
 
@@ -32,6 +32,7 @@ class Brain:
         self.unjoin_tell = None         # set by the app: "Telecosa, ..." -> "La Casa, ..." or None
         self.now = now or dt.datetime.now
         self.pending = None           # the question it asked: ('timer_length', label) and so on
+        self.last_riddle = None       # answer to the most recent riddle asked
         self.alert = None
         self.last = ("", "")          # last heard, last answer
 
@@ -122,6 +123,18 @@ class Brain:
             if self.on_tell is None:
                 return "I can't make announcements from here.", False
             return self.on_tell(it["rest"], announce=True), False
+        if k == "joke":
+            return fun.joke(), False
+        if k == "riddle":
+            q, a = fun.riddle()
+            self.last_riddle = a
+            return "%s When you're ready, ask me for the answer." % q, False
+        if k == "riddle_answer":
+            if not self.last_riddle:
+                return "I haven't asked a riddle yet. Try saying: tell me a riddle.", False
+            ans = self.last_riddle
+            self.last_riddle = None
+            return "The answer is: %s." % ans.rstrip("."), False
         if k == "thanks":
             return "You're welcome.", False
         if k == "shuffle":
