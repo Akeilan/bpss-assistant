@@ -4,6 +4,17 @@ Copyright (c) 2026 BPSS contributors. MIT License; see LICENSE.
 The program, its icon, its chimes (generated in code) and its look are original work. Its Piper
 voice player is its own code (the piper-tts package is not used).
 
+Shipped in bpss-assistant-kokoro-1 and -2
+-----------------------------------------
+- Kokoro-82M v1.0 INT8 ONNX model and voices-v1.0.bin, Copyright (c) 2025 hexgrad,
+  Apache License 2.0 (ONNX export via kokoro-onnx releases).
+  https://huggingface.co/hexgrad/Kokoro-82M
+- Misaki English pronunciation lexicons (gb_gold.json, gb_silver.json, us_gold.json,
+  us_silver.json), Copyright (c) 2025 hexgrad, Apache License 2.0.
+  https://github.com/hexgrad/misaki
+  BPSS Assistant runs Kokoro directly through onnxruntime with its own pure-Python
+  phoneme lookup; neither phonemizer-fork nor espeakng-loader (GPL-3+) is bundled.
+
 Shipped in bpss-assistant-speech
 --------------------------------
 - Vosk small US English model 0.15, Copyright 2020 Alpha Cephei Inc, Apache License 2.0.

@@ -133,7 +133,17 @@ def voices():
         return []
 
 
-VOICE_NAMES = {"en_US-ljspeech-medium": "Linda (American English, woman)",
+VOICE_NAMES = {"kokoro:bm_george": "George (British English, man \u2014 Kokoro)",
+               "kokoro:bm_fable": "Fable (British English, man \u2014 Kokoro)",
+               "kokoro:bm_daniel": "Daniel (British English, man \u2014 Kokoro)",
+               "kokoro:bm_lewis": "Lewis (British English, man \u2014 Kokoro)",
+               "kokoro:bf_emma": "Emma (British English, woman \u2014 Kokoro)",
+               "kokoro:bf_isabella": "Isabella (British English, woman \u2014 Kokoro)",
+               "kokoro:am_michael": "Michael (American English, man \u2014 Kokoro)",
+               "kokoro:am_adam": "Adam (American English, man \u2014 Kokoro)",
+               "kokoro:af_heart": "Heart (American English, woman \u2014 Kokoro)",
+               "kokoro:af_bella": "Bella (American English, woman \u2014 Kokoro)",
+               "en_US-ljspeech-medium": "Linda (American English, woman)",
                "en_US-norman-medium": "Norman (American English, man)",
                "en_GB-northern_english_male-medium": "Northern (British English, man)",
                "en_GB-aru-medium:8": "Arthur (British English, man)",     # ARU reader 12, picked by ear
@@ -150,11 +160,19 @@ def _many(model):
 
 
 def voice_choices():
-    """The voices to offer: named ones whose model is installed (a many-reader model offers only its
-    chosen readers), then any other single-voice model under its own name."""
+    """The voices to offer: Kokoro voices first (when installed), then named Piper voices whose
+    model is installed (a many-reader model offers only its chosen readers), then any other
+    single-voice Piper model under its own name."""
+    listed = []
+    try:
+        from . import kokoro
+        if kokoro.available():
+            listed.extend(kokoro.KOKORO_VOICES.keys())
+    except Exception:
+        pass
     have = set(voices())
-    listed = [v for v in VOICE_NAMES if split_name(v)[0] in have]
-    named_models = {split_name(v)[0] for v in VOICE_NAMES}
+    listed += [v for v in VOICE_NAMES if not v.startswith("kokoro:") and split_name(v)[0] in have]
+    named_models = {split_name(v)[0] for v in VOICE_NAMES if not v.startswith("kokoro:")}
     for v in sorted(have - named_models):
         if not _many(v):
             listed.append(v)
@@ -354,7 +372,11 @@ class Speaker:
         if self._voice_name != name:
             self._voice_name = name
             try:
-                self.voice = Voice(name) if name else None
+                if name and name.startswith("kokoro:"):
+                    from . import kokoro
+                    self.voice = kokoro.KokoroVoice(name)
+                else:
+                    self.voice = Voice(name) if name else None
                 if self.voice is not None and self.voice.session is None:
                     self.voice = None
             except Exception:       # noqa: BLE001 — a broken voice falls back to espeak-ng

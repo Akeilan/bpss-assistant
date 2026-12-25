@@ -54,7 +54,31 @@ cp "$HERE/packaging/DEBIAN/"* "$A/DEBIAN/"
 chmod 755 "$A/DEBIAN/postinst" "$A/DEBIAN/prerm" "$A/DEBIAN/postrm" "$A/usr/bin/bpss-assistant"
 deb "$A" "bpss-assistant_${VERSION}_all.deb"
 
+build_kokoro() {
+  L=usr/lib/bpss-assistant
+  DOC=usr/share/doc
+  K="$TP/models/kokoro"
+  K1="$STAGE/k1"; K2="$STAGE/k2"
+  mkdir -p "$K1/$L/models/kokoro" "$K2/$L/models/kokoro"
+  cp "$K/kokoro-v1.0.int8.onnx" "$K1/$L/models/kokoro/"
+  cp "$K/voices-v1.0.bin" "$K/gb_gold.json" "$K/gb_silver.json" "$K/us_gold.json" "$K/us_silver.json" "$K2/$L/models/kokoro/"
+  install -Dm644 "$HERE/NOTICE" "$K1/$DOC/bpss-assistant-kokoro-1/NOTICE"
+  install -Dm644 "$HERE/NOTICE" "$K2/$DOC/bpss-assistant-kokoro-2/NOTICE"
+  control "$K1" bpss-assistant-kokoro-1 all "bpss-assistant-kokoro-2 (= $DATAV)" \
+    "Kokoro-82M INT8 voice model for BPSS Assistant (part 1 of 2)" \
+    "hexgrad's Kokoro-82M v1.0 INT8 ONNX model (Apache-2.0), used by" \
+    "BPSS Assistant's pure-Python Kokoro backend with Misaki English lexicons."
+  control "$K2" bpss-assistant-kokoro-2 all "" \
+    "Kokoro-82M voice styles and Misaki English lexicons (part 2 of 2)" \
+    "Multi-voice style vectors (voices-v1.0.bin, Apache-2.0) and Misaki" \
+    "gold/silver British and American English lexicons (Apache-2.0)."
+  deb "$K1" "bpss-assistant-kokoro-1_${DATAV}_all.deb"
+  deb "$K2" "bpss-assistant-kokoro-2_${DATAV}_all.deb"
+}
+
+if [ "$2" = "kokoro" ]; then build_kokoro; exit 0; fi
 [ "$2" = "data" ] || exit 0
+build_kokoro
 L=usr/lib/bpss-assistant
 DOC=usr/share/doc
 
