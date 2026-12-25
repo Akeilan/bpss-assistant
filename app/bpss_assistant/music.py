@@ -120,6 +120,19 @@ def play(query):
     return "I couldn't pick the song for you, so here's YouTube Music's search for %s." % query
 
 
+def shuffle_current():
+    """Shuffle more music by whoever is currently playing in the music frame."""
+    if BACKEND is not None and hasattr(BACKEND, "shuffle_current"):
+        return BACKEND.shuffle_current()
+    if PLAYER is None:
+        return "The music frame isn't available."
+    st = P.call(PLAYER.now) or {}
+    by = (st.get("by") or "").strip()
+    if not by:
+        return "I don't know who's playing right now."
+    return shuffle(by, by)
+
+
 def shuffle(artist, heard=None):
     """The artist's own shuffle on YouTube Music (their page's Shuffle button), in the music frame;
     returns what to say, with the first song."""
@@ -133,11 +146,17 @@ def shuffle(artist, heard=None):
         m = re.search(r"\b%s\b" % r"\W+".join(map(re.escape, artist.split())), heard, re.I)
         if m:
             name = m.group(0)
+    old_vid = (P.call(PLAYER.now) or {}).get("vid")
     cid = find_artist(artist)
     if not cid:
         return "I couldn't find %s on YouTube Music." % name
     P.call(PLAYER.shuffle_artist, cid)
-    st = _wait_for(lambda s: s.get("list", "").startswith("RD") and s.get("song") and s.get("by"), 20.0)
+    st = _wait_for(
+        lambda s: s.get("song") and s.get("by") and (
+            s.get("list", "").startswith("RD") or (old_vid and s.get("vid") and s.get("vid") != old_vid)
+        ),
+        10.0,
+    )
     if st:
         return _say("Shuffling %s. First up, %s by %s" % (name, _short(st["song"]), st["by"]))
     return "Shuffling %s." % name

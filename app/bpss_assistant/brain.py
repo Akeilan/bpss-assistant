@@ -151,6 +151,8 @@ class Brain:
             return "You're welcome.", False
         if k == "shuffle":
             return music.shuffle(it["artist"], it.get("heard")), False
+        if k == "more_by_artist":
+            return music.shuffle_current(), False
         if k == "music":
             ok = music.control(it["action"])
             if ok == "stuck":

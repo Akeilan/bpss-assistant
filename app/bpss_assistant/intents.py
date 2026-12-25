@@ -357,6 +357,11 @@ SHUFFLE = [r"^shuffle\s+(?:some\s+|the\s+)?(?:songs?|music|tracks|stuff)?\s*(?:b
 
 
 def _play(t, now):
+    if re.search(r"\b(?:more (?:music|songs?|tracks?|stuff) (?:by|from) (?:this|the same) (?:artist|band|group|singer)|"
+                 r"more (?:by|from) (?:this|the same) (?:artist|band|group|singer)|"
+                 r"shuffle (?:this|the same) (?:artist|band|group|singer)|"
+                 r"more like this)\b", t):
+        return {"kind": "more_by_artist"}
     for pat in SHUFFLE:
         m = re.match(pat, t)
         if m:

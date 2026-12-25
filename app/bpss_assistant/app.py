@@ -267,7 +267,7 @@ class AssistantApp(Gtk.Application):
     def _unpause(self):
         """After the answer: the music goes on, unless the request was about the music."""
         p, self._paused = self._paused, None
-        if p and getattr(self.brain, "last_kind", "") not in ("stop", "music", "play"):
+        if p and getattr(self.brain, "last_kind", "") not in ("stop", "music", "play", "shuffle", "more_by_artist"):
             music.resume(p)
             hearing.log("resumed", p)
 
