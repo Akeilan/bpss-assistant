@@ -157,6 +157,16 @@ class KodiMusic:
         by = _artist(it or {})
         return music._say("Shuffling %s. First up, %s%s" % (name, song, " by %s" % by if by else ""))
 
+    def shuffle_current(self):
+        """Shuffle more music by whoever Kodi is playing right now."""
+        pid = self.k.active()
+        if pid is None:
+            return "Nothing is playing right now."
+        by = _artist(self.k.item(pid))
+        if not by:
+            return "I don't know who's playing right now."
+        return self.shuffle(by, by)
+
     def control(self, action):
         pid = self.k.active()
         if pid is None:

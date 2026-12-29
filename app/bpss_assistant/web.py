@@ -379,8 +379,13 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def _form(self):
-        n = min(int(self.headers.get("Content-Length") or 0), 65536)
-        raw = self.rfile.read(n).decode("utf-8", errors="replace")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if n < 0:
+            return None
+        raw = self.rfile.read(min(n, 65536)).decode("utf-8", errors="replace")
         return {k: v[-1] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
 
     def _same_origin(self):
@@ -438,6 +443,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin():
             return self._send(403, b"Forms only from this page.", "text/plain")
         f = self._form()
+        if f is None:
+            self.close_connection = True
+            return self._send(400, b"Bad Content-Length.", "text/plain")
         if path == "/setup" and not self.auth.has_password():
             if len(f.get("new", "")) < 6 or f.get("new") != f.get("again"):
                 return self._send(200, login_page(True, "<p class='err'>The two passwords must match and have at least 6 characters.</p>"))
@@ -539,6 +547,8 @@ class Handler(BaseHTTPRequestHandler):
                 host = host[7:]
             try:
                 port = int(self.headers.get("X-Port") or relay.PORT)
+                if not 1 <= port <= 65535:
+                    port = relay.PORT
             except ValueError:
                 port = relay.PORT
             relay.remember(sender, host, port, listed("X-Users"), listed("X-Places"))
@@ -559,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
 
         def num(key, lo, hi, default):
             try:
-                return min(hi, max(lo, float(f[key])))
+                return min(hi, max(lo, float(f[key].strip().replace(",", "."))))
             except (KeyError, ValueError):
                 return s.get(key, default)
         s.update(name=name, volume=round(num("volume", 0.1, 1.5, store.DEFAULT_VOLUME), 2),

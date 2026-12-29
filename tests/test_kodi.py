@@ -73,5 +73,8 @@ gone = kodi.KodiMusic(kodi.Kodi(port=1, timeout=0.5))
 check("no Kodi: plain answer", gone.play("x") == "Kodi isn't answering, so I can't play that.", repr(gone.play("x")))
 check("no Kodi: nothing to pause", gone.pause_if_playing() is False)
 check("artist from a Topic channel", kodi._artist({"studio": ["Bob Marley & The Wailers - Topic"]}) == "Bob Marley & The Wailers")
+music.find_songs = lambda q, n=20: [("c8980YK8D74", "Fifth of May")]
+sc = km.shuffle_current()
+check("shuffle_current uses active Kodi artist", sc.startswith("Shuffling Zach Bryan."), repr(sc))
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)

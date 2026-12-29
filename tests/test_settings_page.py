@@ -83,6 +83,22 @@ check("ticked mute is on", s["muted"] is True)
 msg, s = post(name="Testy", volume="loud")
 check("a bad number keeps the old one", s["volume"] == 0.6, s["volume"])
 
+msg, s = post(name="Testy", volume="0,85")
+check("comma decimal volume parses cleanly", s["volume"] == 0.85, s["volume"])
+
+import http.client  # noqa: E402
+for bad_cl in ("abc", "-1"):
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+    conn.putrequest("POST", "/settings")
+    conn.putheader("Cookie", cookie)
+    conn.putheader("Content-Type", "application/x-www-form-urlencoded")
+    conn.putheader("Content-Length", bad_cl)
+    conn.endheaders()
+    resp = conn.getresponse()
+    resp.read()
+    check("bad Content-Length %r returns 400" % bad_cl, resp.status == 400, resp.status)
+    conn.close()
+
 srv.shutdown()
 print("FAILED: %d" % fails if fails else "all ok")
 sys.exit(1 if fails else 0)
